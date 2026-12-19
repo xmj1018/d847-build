@@ -165,8 +165,15 @@ jobs:
           cd wrt
           make defconfig
           echo "=== 校验目标机型 ==="
+          # 真正决定默认 profile 的是旧式 TARGET_<board>_<subtarget>_DEVICE_* 符号；
+          # 新式 TARGET_DEVICE_* 只管 DEVICE_PACKAGES。两个都要在，避免回落 F7610U。
+          grep -q 'CONFIG_TARGET_zx279131_generic_DEVICE_skyworth_sk_d847=y' .config \
+            && echo "OK: D847 profile 已选中" || { echo "FATAL: D847 profile 未选中"; exit 1; }
           grep -q 'CONFIG_TARGET_DEVICE_zx279131_generic_DEVICE_skyworth_sk_d847=y' .config \
-            && echo "OK: D847 机型已选中" || { echo "FATAL: 机型未选中"; exit 1; }
+            && echo "OK: D847 设备包符号已选中" || echo "WARN: D847 设备包符号缺失"
+          grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS=y$' .config \
+            && echo "OK: initramfs 已开启" || { echo "FATAL: initramfs 未开启"; exit 1; }
+          echo "  TARGET_PROFILE=$(grep '^CONFIG_TARGET_PROFILE=' .config | head -1)"
           echo "=== 校验 PON 栈 ==="
           for p in kmod-zx279131-xpon airoha-ponctl airoha-pond luci-app-pon; do
             grep -q "CONFIG_PACKAGE_$p=y" .config && echo "  OK $p" || echo "  WARN $p 未在 .config (可能在 DEVICE_PACKAGES)"
