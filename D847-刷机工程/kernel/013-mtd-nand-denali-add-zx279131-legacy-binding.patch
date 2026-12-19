@@ -9,6 +9,18 @@ core keeps hardware default timings (NAND_KEEP_TIMINGS).
 
 Signed-off-by: SK-D847 project <d847@local>
 
+--- a/drivers/mtd/nand/raw/Kconfig
++++ b/drivers/mtd/nand/raw/Kconfig
+@@ -26,7 +26,7 @@
+ config MTD_NAND_DENALI_DT
+ 	tristate "Denali NAND controller as a DT device"
+ 	select MTD_NAND_DENALI
+-	depends on HAS_DMA && HAVE_CLK && OF && HAS_IOMEM
++	depends on HAS_DMA && OF && HAS_IOMEM
+ 	help
+ 	  Enable the driver for NAND flash on platforms using a Denali NAND
+ 	  controller as a DT device.
+
 --- a/drivers/mtd/nand/raw/denali_dt.c
 +++ b/drivers/mtd/nand/raw/denali_dt.c
 @@ -61,6 +61,19 @@
