@@ -1,0 +1,247 @@
+name: SK-D847 猫路由一体 (czghzh/openwrt 最新 · zx279131 · initramfs.itb 套壳)
+
+# ============================================================
+# 目标: Skyworth SK-D847 (ZX279131) 插光纤 PON O5 + PPPoE + WiFi6
+# 基座: czghzh/openwrt main 最新 (Linux 6.18, 原生 zx279131 target)
+#       —— 该作者已适配 ZX279131，含全套 PON 驱动/MT76 WiFi，D847 与
+#          F7610U 同源（同芯片/同 GN28L95/同双 PCIe），只差板级 DTS。
+# 做法: 注入 D847 板级文件 -> 编 initramfs.itb -> 套进原厂 FIT 外壳
+#       无 UBI，整包写 kernel1(mtd6)，保 kernel0 回退。
+# BTF/插件: BTF 源码自带(config-6.18 已开 DEBUG_INFO_BTF), 只显式固化防翻转;
+#           HONK/OAF 插件本体都不编, 用户后期自行安装(见 README 插件后装说明)。
+# 加速: PP硬件流卸载(随网卡驱动默认编,无符号) + flow offload 用户态 + ARM64 CE crypto;
+#       NPU/EIP93/WED 是别的平台/不存在, 不加。
+# 注意: 这是实机验证型编译，未经真机确认前不宣称可拨号。
+# ============================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      SOURCE_REF:
+        description: 'czghzh/openwrt 分支或 commit (默认 main 最新)'
+        required: false
+        default: 'main'
+      TAG:
+        description: 'release tag 后缀(可选)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: d847-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: SK-D847 (ZX279131)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 480
+
+    steps:
+      - name: Checkout builder repo
+        uses: actions/checkout@v4
+
+      - name: Free space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL 2>/dev/null || :
+          sudo apt-get clean
+
+      - name: Install deps
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          for i in 1 2 3; do sudo apt-get update && break || { echo "apt retry $i"; sleep 15; }; done
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext git g++-multilib gcc-multilib gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build \
+            p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig \
+            texinfo uglifyjs unzip wget xmlto xxd zlib1g-dev zstd
+
+      - name: Clone czghzh/openwrt latest
+        run: |
+          REF="${{ github.event.inputs.SOURCE_REF }}"
+          [ -z "$REF" ] && REF=main
+          git clone --depth=1 --branch "$REF" https://github.com/czghzh/openwrt.git wrt || \
+          git clone --depth=1 https://github.com/czghzh/openwrt.git wrt
+          cd wrt
+          echo "UPSTREAM_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "UPSTREAM_SHORT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          git log -1 --format='%H %ad %s' --date=iso
+
+      - name: 探测 target 结构 (zx279131 必须存在)
+        run: |
+          cd wrt
+          [ -d target/linux/zx279131 ] || { echo "FATAL: 上游已无 zx279131 target"; exit 1; }
+          echo "=== zx279131 Makefile ==="
+          head -20 target/linux/zx279131/Makefile
+          grep -q 'KERNEL_PATCHVER:=6.18' target/linux/zx279131/Makefile \
+            && echo "OK: 6.18 内核" || echo "WARN: 内核版本变化, 以实际为准"
+          echo "=== 现有 DTS (应含 f7610u 模板) ==="
+          ls target/linux/zx279131/dts/
+
+      - name: Inject D847 板级文件
+        run: |
+          cd wrt
+          # 1) DTS
+          cp ../D847-刷机工程/target/dts/zx279131-sk-d847.dts target/linux/zx279131/dts/
+          # 2) 设备定义追加到 generic.mk
+          cat ../D847-刷机工程/target/image/generic.mk >> target/linux/zx279131/image/generic.mk
+          # 3) config
+          cp ../D847-刷机工程/configs/d847.initramfs.config .config
+          echo "=== 注入完成, 校验 ==="
+          ls -l target/linux/zx279131/dts/zx279131-sk-d847.dts
+          grep -q 'skyworth_sk_d847' target/linux/zx279131/image/generic.mk \
+            && echo "OK: 设备定义已注入" || { echo "FATAL: 设备注入失败"; exit 1; }
+
+      - name: Feeds (官方默认)
+        run: |
+          cd wrt
+          [ -f feeds.conf ] || cp feeds.conf.default feeds.conf
+          echo "=== 生效 feeds ==="
+          grep -E '^src-' feeds.conf
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          # 不加任何第三方 feed；HONK 不编进固件，用户后续自行安装
+
+      - name: Inject MaoFan(猫点饭)主题包
+        run: |
+          cd wrt
+          # 官方源 huladabang/luci-theme-maofan main 最新, 复制 4 个包到源码树 package/
+          git clone --depth=1 https://github.com/huladabang/luci-theme-maofan.git /tmp/maofan
+          mkdir -p package/maofan
+          for p in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+            cp -a /tmp/maofan/packages/$p package/maofan/
+            echo "  注入 $p"
+          done
+          echo "=== 注入结果 ==="
+          ls -d package/maofan/*/
+          grep -q 'PKG_NAME:=luci-theme-maofan' package/maofan/luci-theme-maofan/Makefile \
+            && echo "OK: MaoFan 包就位" || { echo "FATAL: MaoFan 注入失败"; exit 1; }
+          # 官方 30-luci-theme-maofan 只注册不激活; 直接往已选中的 maofan-data 包
+          # 塞 uci-defaults, 强制激活主题 + 左上角标题 SK-D847 (免新建包/免额外符号)
+          mkdir -p package/maofan/maofan-data/root/etc/uci-defaults
+          cat > package/maofan/maofan-data/root/etc/uci-defaults/99-d847-theme <<'SH'
+          #!/bin/sh
+          uci -q set luci.themes.Maofan=/luci-static/maofan
+          uci -q set luci.main.mediaurlbase=/luci-static/maofan
+          uci -q set luci.main.brand='SK-D847'
+          uci -q set maofan.main.brand_title='SK-D847'
+          uci commit luci
+          uci commit maofan
+          rm -f /tmp/luci-indexcache.*
+          exit 0
+          SH
+          chmod +x package/maofan/maofan-data/root/etc/uci-defaults/99-d847-theme
+          echo "OK: 默认主题+标题 SK-D847 uci-defaults 已注入 maofan-data"
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: wrt/dl
+          key: d847-dl-${{ hashFiles('D847-刷机工程/configs/d847.initramfs.config') }}
+          restore-keys: d847-dl-
+
+      - name: defconfig + 静态校验
+        run: |
+          cd wrt
+          make defconfig
+          echo "=== 校验目标机型 ==="
+          grep -q 'CONFIG_TARGET_DEVICE_zx279131_generic_DEVICE_skyworth_sk_d847=y' .config \
+            && echo "OK: D847 机型已选中" || { echo "FATAL: 机型未选中"; exit 1; }
+          echo "=== 校验 PON 栈 ==="
+          for p in kmod-zx279131-xpon airoha-ponctl airoha-pond luci-app-pon; do
+            grep -q "CONFIG_PACKAGE_$p=y" .config && echo "  OK $p" || echo "  WARN $p 未在 .config (可能在 DEVICE_PACKAGES)"
+          done
+          echo "=== 校验 WiFi ==="
+          grep -E 'CONFIG_PACKAGE_(kmod-mt7915e|mt7916-firmware|wpad-openssl)=' .config || true
+          echo "=== 校验 BTF 内核支持（源码自带，用户后续自装 HONK 需要）==="
+          grep -q '^CONFIG_KERNEL_DEBUG_INFO_BTF=y$' .config \
+            && echo "  OK: BTF=y" || { echo "WARN: BTF 未选中(源码 config-6.18 应有, 检查)"; }
+          grep -q '^CONFIG_KERNEL_BPF_SYSCALL=y$' .config \
+            && echo "  OK: BPF_SYSCALL=y" || echo "  WARN: BPF_SYSCALL 未选中"
+          echo "  (HONK 本体不编入，用户后续自行安装)"
+          echo "=== 校验硬件加速 / 卸载 ==="
+          # PP 硬件流卸载随网卡驱动 CONFIG_ZX279131_ETH 默认编进内核(无独立符号), 这里查内核配置落地
+          if grep -q '^CONFIG_KERNEL_CRYPTO_AES=y$' .config; then
+            echo "  OK: 内核 AES=y"
+          elif grep -q '^CONFIG_CRYPTO_AES=y$' target/linux/zx279131/generic/config-6.18; then
+            echo "  OK: 平台 config-6.18 带 CRYPTO_AES=y"
+          else
+            echo "  WARN: 内核 AES 未确认"
+          fi
+          for p in kmod-nf-flow kmod-nft-offload kmod-crypto-authenc \
+                   kmod-crypto-cbc kmod-crypto-ctr kmod-crypto-gcm \
+                   kmod-crypto-xts kmod-crypto-sha256; do
+            grep -q "CONFIG_PACKAGE_$p=y" .config && echo "  OK $p" || echo "  WARN $p 未选中"
+          done
+          echo "  (PP 硬件卸载/默认 flow offload 由平台驱动+uci-defaults 提供, 无独立符号)"
+          echo "=== 校验 MaoFan(猫点饭)主题 ==="
+          for p in luci-theme-maofan luci-app-maofan maofan-data maofan-stun nlbwmon; do
+            grep -q "CONFIG_PACKAGE_$p=y" .config && echo "  OK $p" || echo "  WARN $p 未选中"
+          done
+
+      - name: Download sources
+        run: |
+          cd wrt
+          make download -j8 || make download -j1
+
+      - name: Build
+        run: |
+          cd wrt
+          make -j$(nproc) || make -j1 V=s
+
+      - name: 定位 initramfs.itb + 套壳
+        run: |
+          cd wrt
+          echo "=== 产物 ==="
+          ls -lh bin/targets/zx279131/generic/ | head -40
+          ITB=$(find bin/targets/zx279131/generic -name '*d847*initramfs*.itb' -o -name '*sk_d847*itb' | head -1)
+          [ -n "$ITB" ] || { echo "FATAL: 未找到 D847 initramfs.itb"; exit 1; }
+          echo "ITB=$ITB" >> "$GITHUB_ENV"
+          echo "  找到: $ITB ($(stat -c%s "$ITB")B)"
+          # ---- 32M 分区硬校验 ----
+          # D847 kernel1 分区=32MiB(0x3200000@32M, mtd6)。套壳后整包必须能塞进去。
+          # BTF 调试信息会撑大内核，超了就 FATAL，不刷成砖。
+          ISZ=$(stat -c%s "$ITB")
+          echo "  itb 大小: $ISZ B ($((ISZ/1024/1024)) MiB)"
+          [ "$ISZ" -le 33554432 ] \
+            || { echo "FATAL: itb $ISZ B 超过 kernel1 分区 32MiB，需精简内核/包"; exit 1; }
+          echo "  OK: itb ≤ 32MiB，可套壳写入 kernel1"
+          # 编译产物本身就是标准 FIT(kernel@A53/fdt)，可直接作为内核+DTB来源；
+          # 但 rootfs 在 czghzh 产物里是编进 kernel 的 initramfs，无需单独 initramfs@131G。
+          # 这里生成"直接引导版"(czghzh FIT, U-Boot bootm 认 FIT 即可)，
+          # 以及提供 fit_shell 工具供本地套原厂壳。
+          # 校验 FIT magic (d00dfeed) 存在
+          if grep -q $'\xd0\x0d\xfe\xed' "$ITB"; then
+            echo "  OK: FIT magic d00dfeed 存在"
+          else
+            echo "  WARN: 未在 itb 中直接匹配到 FIT magic (可能压缩, 不阻断)"
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: D847-initramfs-${{ env.UPSTREAM_SHORT }}
+          path: |
+            wrt/bin/targets/zx279131/generic/*d847*
+            wrt/bin/targets/zx279131/generic/*sk_d847*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="d847-${{ env.UPSTREAM_SHORT }}${{ github.event.inputs.TAG }}"
+          gh release create "$TAG" \
+            wrt/bin/targets/zx279131/generic/*d847* \
+            --title "SK-D847 猫路由一体 (czghzh ${{ env.UPSTREAM_SHORT }})" \
+            --notes "SK-D847(ZX279131) 编译产物。基座 czghzh/openwrt commit ${{ env.UPSTREAM_COMMIT }}。BTF/eBPF 内核支持沿用源码自带(config-6.18 已开), HONK 未编入(用户后续自装)。PON+WiFi 猫路由一体。initramfs.itb 整包在内存运行, 无UBI, 已卡 ≤32MiB 分区红线。刷机前务必看 D847-刷机工程/docs 的回退方案; 未经实机验证不承诺 PON O5/WiFi 可用。" \
+            || echo "release 创建失败(artifact 已上传)"
