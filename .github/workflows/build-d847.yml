@@ -179,8 +179,19 @@ jobs:
           PKG_NAME:=d847-librt-shim
           PKG_VERSION:=1
           PKG_RELEASE:=1
+          PKG_FLAGS:=nonshared
 
           include $(INCLUDE_DIR)/package.mk
+
+          # 纯虚拟包：没有源码，禁止默认 prepare/compile 去 build_dir 里找 Makefile
+          define Build/Prepare
+          endef
+
+          define Build/Configure
+          endef
+
+          define Build/Compile
+          endef
 
           define Package/d847-librt-shim
             SECTION:=libs
