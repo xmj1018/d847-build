@@ -106,6 +106,18 @@ jobs:
           [ -f feeds.conf ] || cp feeds.conf.default feeds.conf
           echo "=== 生效 feeds ==="
           grep -E '^src-' feeds.conf
+          # --- 修复上游 patch 与最新 luci feed 的版本漂移 ---
+          # czghzh 自带 001-luci-add-fullcone-nat-option.patch 的第3个 hunk
+          # (给 luci-app-firewall/zh_Hans/firewall.po 加中文词条)在最新 luci 上
+          # 行号漂移导致 patch 失败 -> feeds update -a 返回1 -> 编译中止。
+          # 该 hunk 仅中文翻译(失败只回退显示英文), 截断掉它, 保留前2个功能 hunk。
+          PATCH=patches/feeds/luci/001-luci-add-fullcone-nat-option.patch
+          if [ -f "$PATCH" ]; then
+            awk '/^--- a\/applications\/luci-app-firewall\/po\/zh_Hans\/firewall.po/{exit} {print}' \
+              "$PATCH" > "$PATCH.tmp" && mv "$PATCH.tmp" "$PATCH"
+            echo "已截断 fullcone patch 的翻译 hunk (保留功能 hunk)"
+            grep -c '^@@' "$PATCH" | xargs echo "  剩余 hunk 数:"
+          fi
           ./scripts/feeds update -a
           ./scripts/feeds install -a
           # 不加任何第三方 feed；HONK 不编进固件，用户后续自行安装
