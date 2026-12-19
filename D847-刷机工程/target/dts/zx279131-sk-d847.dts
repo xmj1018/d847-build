@@ -173,66 +173,30 @@
 };
 
 /*
- * SK-D847 分区表（Telnet 实测，256MB SPI-NAND）：
- *   u-boot 2M @0x0000000
- *   parameter 4M @0x0200000
- *   kernel0 32M @0x0600000   <- 备用系统（回退底）
- *   middleware 4M @0x2600000
- *   usercfg 8M @0x2a00000
- *   kernel1 32M @0x3200000   <- 主系统（刷这里）
- *   wlan 4M @0x5200000
- * 注意：D847 无 UBI 分区，kernel0/kernel1 各自是完整 FIT（kernel+initramfs+dtb）。
- * initramfs.itb 方案不写 UBI，直接整段替换 kernel1。
+ * 2026-12-20 重大修正：D847 的 flash 不是 SPI-NAND！
+ *
+ * 原厂 DTB 实证：
+ *   soc/nand@01080000  compatible = "denali,denali-nand-dt"
+ *                      reg = <0 0x1000000 0 0x80000>, <0 0x1080000 0 0x80000>
+ *                      interrupts = <0 0x23 4>, status = "okay"
+ *   soc/spifc@0x10d0f000 status = "disabled"
+ * U-Boot: NAND id 98 da 90 15 = Toshiba TC58NVG1S3H, 256MiB 8-bit SLC
+ *         page 2048, OOB 64, erase 128KiB (并行 NAND，不是 SPI)
+ * 之前 &spifc + "spi-nand" 是根本性错配，probe 必然 -110。
+ *
+ * 先只启用控制器 + 一个 chip 节点，不定义分区：整片注册为 /dev/mtd0，
+ * 验证驱动读 ID / 几何参数正确后，再按实机定分区表。
  */
 &spifc {
+	status = "disabled";
+};
+
+&nand {
 	status = "okay";
-	flash@0 {
-		compatible = "spi-nand";
+
+	chip@0 {
 		reg = <0>;
-		spi-max-frequency = <25000000>;
-		spi-rx-bus-width = <2>;
-		spi-tx-bus-width = <1>;
-
-		partitions {
-			compatible = "fixed-partitions";
-			#address-cells = <1>;
-			#size-cells = <1>;
-
-			partition@0 {
-				label = "u-boot";
-				reg = <0x00000000 0x00200000>;   /* 2M */
-				read-only;
-			};
-
-			partition@200000 {
-				label = "parameter";
-				reg = <0x00200000 0x00400000>;   /* 4M */
-			};
-
-			partition@600000 {
-				label = "kernel0";
-				reg = <0x00600000 0x02000000>;   /* 32M，备用 */
-			};
-
-			partition@2600000 {
-				label = "middleware";
-				reg = <0x02600000 0x00400000>;   /* 4M */
-			};
-
-			partition@2a00000 {
-				label = "usercfg";
-				reg = <0x02a00000 0x00800000>;   /* 8M */
-			};
-
-			partition@3200000 {
-				label = "kernel1";
-				reg = <0x03200000 0x02000000>;   /* 32M，主系统 */
-			};
-
-			partition@5200000 {
-				label = "wlan";
-				reg = <0x05200000 0x00400000>;   /* 4M */
-			};
-		};
+		label = "sk-d847-nand";
+		/* 分区表暂不定义，待驱动验证后补 */
 	};
 };
