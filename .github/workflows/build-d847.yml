@@ -240,10 +240,15 @@ jobs:
           echo "=== 校验 WiFi ==="
           grep -E 'CONFIG_PACKAGE_(kmod-mt7915e|mt7916-firmware|wpad-openssl)=' .config || true
           echo "=== 校验 Denali 并行 NAND 驱动（D847 flash 识别的关键）==="
+          grep -q '^CONFIG_MTD_RAW_NAND=y$' target/linux/zx279131/generic/config-6.18 \
+            && echo "  OK: Raw/parallel NAND 已启用" || { echo "FATAL: MTD_RAW_NAND 未启用，Denali 入口不可见"; exit 1; }
           grep -q '^CONFIG_MTD_NAND_DENALI_DT=y$' target/linux/zx279131/generic/config-6.18 \
             && echo "  OK: Denali DT NAND 驱动已启用" || { echo "FATAL: Denali DT NAND 未启用，/proc/mtd 将为空"; exit 1; }
           grep -q '^CONFIG_MTD_NAND_DENALI=y$' target/linux/zx279131/generic/config-6.18 \
             && echo "  OK: Denali NAND core 已启用" || echo "  WARN: Denali core 未显式启用"
+          grep -q 'depends on HAS_DMA && OF && HAS_IOMEM' target/linux/zx279131/patches-6.18/013-mtd-nand-denali-add-zx279131-legacy-binding.patch \
+            && echo "  OK: Denali Kconfig 已去掉 arm64 缺失的 HAVE_CLK 依赖" \
+            || { echo "FATAL: Denali Kconfig 依赖未修正，CONFIG 会被静默丢弃"; exit 1; }
           echo "=== 校验 BTF 内核支持（源码自带，用户后续自装 HONK 需要）==="
           for s in CONFIG_KERNEL_DEBUG_INFO=y CONFIG_KERNEL_DEBUG_INFO_BTF=y \
                    CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES=y CONFIG_KERNEL_MODULE_ALLOW_BTF_MISMATCH=y \
