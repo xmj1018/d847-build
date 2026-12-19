@@ -282,6 +282,7 @@ CONFIG_ZX279131_ETH=y
 # 原厂 DTB: nand@01080000 compatible="denali,denali-nand-dt"。
 # 不开这些符号，内核就没有 /proc/mtd，无法 sysupgrade/持久化。
 CONFIG_MTD=y
+CONFIG_MTD_RAW_NAND=y
 CONFIG_MTD_NAND=y
 CONFIG_MTD_NAND_CORE=y
 CONFIG_MTD_NAND_DENALI=y
