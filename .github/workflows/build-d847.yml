@@ -64,12 +64,14 @@ jobs:
             python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig \
             texinfo uglifyjs unzip wget xmlto xxd zlib1g-dev zstd
 
-      - name: Clone czghzh/openwrt latest
+      - name: Clone czghzh/immortalwrt-wen latest
         run: |
+          # 2026-12-20: 作者仓库已迁移到 czghzh/immortalwrt-wen，
+          # 默认分支是 master（旧的 czghzh/openwrt.git 已不存在）。
           REF="${{ github.event.inputs.SOURCE_REF }}"
-          [ -z "$REF" ] && REF=main
-          git clone --depth=1 --branch "$REF" https://github.com/czghzh/openwrt.git wrt || \
-          git clone --depth=1 https://github.com/czghzh/openwrt.git wrt
+          [ -z "$REF" ] && REF=master
+          git clone --depth=1 --branch "$REF" https://github.com/czghzh/immortalwrt-wen.git wrt || \
+          git clone --depth=1 https://github.com/czghzh/immortalwrt-wen.git wrt
           cd wrt
           echo "UPSTREAM_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "UPSTREAM_SHORT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
@@ -89,14 +91,26 @@ jobs:
       - name: Inject D847 板级文件
         run: |
           cd wrt
-          # 1) DTS
+          # 1) DTS（板级）
           cp ../D847-刷机工程/target/dts/zx279131-sk-d847.dts target/linux/zx279131/dts/
-          # 2) 设备定义追加到 generic.mk
+          # 2) DTSI（注入 Denali NAND 控制器节点，原厂 DTB 实证）
+          cp ../D847-刷机工程/kernel/zx279131.dtsi \
+             target/linux/zx279131/dts/zx279131.dtsi
+          # 3) 内核补丁：让主线 denali_dt 接受 legacy "denali,denali-nand-dt"
+          cp ../D847-刷机工程/kernel/013-mtd-nand-denali-add-zx279131-legacy-binding.patch \
+             target/linux/zx279131/patches-6.18/
+          # 4) subtarget 内核配置：打开 MTD_NAND_DENALI_DT
+          cp ../D847-刷机工程/kernel/config-6.18 \
+             target/linux/zx279131/generic/config-6.18
+          # 5) 设备定义追加到 generic.mk
           cat ../D847-刷机工程/target/image/generic.mk >> target/linux/zx279131/image/generic.mk
-          # 3) config
+          # 6) config
           cp ../D847-刷机工程/configs/d847.initramfs.config .config
           echo "=== 注入完成, 校验 ==="
           ls -l target/linux/zx279131/dts/zx279131-sk-d847.dts
+          grep -q 'denali,denali-nand-dt' target/linux/zx279131/dts/zx279131.dtsi \
+            && echo "OK: Denali NAND 节点已注入 DTSI" || { echo "FATAL: DTSI 未注入"; exit 1; }
+          ls -l target/linux/zx279131/patches-6.18/013-mtd-nand-denali-add-zx279131-legacy-binding.patch
           grep -q 'skyworth_sk_d847' target/linux/zx279131/image/generic.mk \
             && echo "OK: 设备定义已注入" || { echo "FATAL: 设备注入失败"; exit 1; }
 
@@ -180,6 +194,11 @@ jobs:
           done
           echo "=== 校验 WiFi ==="
           grep -E 'CONFIG_PACKAGE_(kmod-mt7915e|mt7916-firmware|wpad-openssl)=' .config || true
+          echo "=== 校验 Denali 并行 NAND 驱动（D847 flash 识别的关键）==="
+          grep -q '^CONFIG_MTD_NAND_DENALI_DT=y$' target/linux/zx279131/generic/config-6.18 \
+            && echo "  OK: Denali DT NAND 驱动已启用" || { echo "FATAL: Denali DT NAND 未启用，/proc/mtd 将为空"; exit 1; }
+          grep -q '^CONFIG_MTD_NAND_DENALI=y$' target/linux/zx279131/generic/config-6.18 \
+            && echo "  OK: Denali NAND core 已启用" || echo "  WARN: Denali core 未显式启用"
           echo "=== 校验 BTF 内核支持（源码自带，用户后续自装 HONK 需要）==="
           grep -q '^CONFIG_KERNEL_DEBUG_INFO_BTF=y$' .config \
             && echo "  OK: BTF=y" || { echo "WARN: BTF 未选中(源码 config-6.18 应有, 检查)"; }
