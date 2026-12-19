@@ -167,6 +167,40 @@ jobs:
           chmod +x package/maofan/maofan-data/root/etc/uci-defaults/99-d847-theme
           echo "OK: 默认主题+标题 SK-D847 uci-defaults 已注入 maofan-data"
 
+      - name: 注入 librt 虚拟包 provider (App Store 依赖保险)
+        run: |
+          cd wrt
+          # apk 系统 musl 通常已 provides librt；这里注入一个空的 provider 兜底，
+          # 保证后期 `apk add luci-app-store` 不会因缺 librt 虚拟包失败。
+          mkdir -p package/d847-librt-shim
+          cat > package/d847-librt-shim/Makefile <<'MK'
+          include $(TOPDIR)/rules.mk
+
+          PKG_NAME:=d847-librt-shim
+          PKG_VERSION:=1
+          PKG_RELEASE:=1
+
+          include $(INCLUDE_DIR)/package.mk
+
+          define Package/d847-librt-shim
+            SECTION:=libs
+            CATEGORY:=Libraries
+            TITLE:=librt virtual package provider (apk insurance)
+            PROVIDES:=librt
+          endef
+
+          define Package/d847-librt-shim/description
+            Declares the librt virtual package so apk add luci-app-store resolves.
+          endef
+
+          define Package/d847-librt-shim/install
+            $(INSTALL_DIR) $(1)/usr/lib
+          endef
+
+          $(eval $(call BuildPackage,d847-librt-shim))
+          MK
+          echo "OK: librt-shim 注入完成"
+
       - name: Cache downloads
         uses: actions/cache@v4
         with:
@@ -200,11 +234,20 @@ jobs:
           grep -q '^CONFIG_MTD_NAND_DENALI=y$' target/linux/zx279131/generic/config-6.18 \
             && echo "  OK: Denali NAND core 已启用" || echo "  WARN: Denali core 未显式启用"
           echo "=== 校验 BTF 内核支持（源码自带，用户后续自装 HONK 需要）==="
-          grep -q '^CONFIG_KERNEL_DEBUG_INFO_BTF=y$' .config \
-            && echo "  OK: BTF=y" || { echo "WARN: BTF 未选中(源码 config-6.18 应有, 检查)"; }
-          grep -q '^CONFIG_KERNEL_BPF_SYSCALL=y$' .config \
-            && echo "  OK: BPF_SYSCALL=y" || echo "  WARN: BPF_SYSCALL 未选中"
+          for s in CONFIG_KERNEL_DEBUG_INFO=y CONFIG_KERNEL_DEBUG_INFO_BTF=y \
+                   CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES=y CONFIG_KERNEL_MODULE_ALLOW_BTF_MISMATCH=y \
+                   CONFIG_KERNEL_BPF_SYSCALL=y; do
+            grep -q "^$s\$" .config && echo "  OK: $s" || echo "  WARN: $s 未选中"
+          done
+          grep -q '^CONFIG_KERNEL_DEBUG_INFO_REDUCED=y$' .config \
+            && echo "  WARN: DEBUG_INFO_REDUCED=y (BTF 会被 defconfig 翻转,检查)" || echo "  OK: DEBUG_INFO_REDUCED 未开"
+          grep -q '^CONFIG_PACKAGE_libbpf=y$' .config \
+            && echo "  OK: libbpf (HONK 用户态依赖)" || echo "  WARN: libbpf 未选中"
           echo "  (HONK 本体不编入，用户后续自行安装)"
+          echo "=== 校验 OAF 依赖 + librt 保险 ==="
+          for p in dnsmasq-full kmod-nfnetlink kmod-nfnetlink-conntrack d847-librt-shim; do
+            grep -q "CONFIG_PACKAGE_$p=y" .config && echo "  OK $p" || echo "  WARN $p 未选中"
+          done
           echo "=== 校验硬件加速 / 卸载 ==="
           # PP 硬件流卸载随网卡驱动 CONFIG_ZX279131_ETH 默认编进内核(无独立符号), 这里查内核配置落地
           if grep -q '^CONFIG_KERNEL_CRYPTO_AES=y$' .config; then
