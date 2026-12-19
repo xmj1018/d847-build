@@ -1,0 +1,83 @@
+From: SK-D847 project <d847@local>
+Subject: mtd: nand: denali_dt: restore legacy binding for ZTE ZX279131
+
+SK-D847 vendor DTB describes its parallel SLC NAND controller as
+"denali,denali-nand-dt" at 0x01080000 with no clocks and no child chip
+nodes. Mainline 6.18 removed that compatible and the legacy fallback.
+Restore it with SoCFPGA-like ECC caps and make clocks optional so the
+core keeps hardware default timings (NAND_KEEP_TIMINGS).
+
+Signed-off-by: SK-D847 project <d847@local>
+
+--- a/drivers/mtd/nand/raw/denali_dt.c
++++ b/drivers/mtd/nand/raw/denali_dt.c
+@@ -61,6 +61,19 @@
+ 	.ecc_caps = &denali_uniphier_v5b_ecc_caps,
+ };
+ 
++/* ZTE ZX279131 (SK-D847): legacy "denali,denali-nand-dt" binding.
++ * The vendor DT supplies no clocks; leaving clk_rate/clk_x_rate at zero
++ * makes the core set NAND_KEEP_TIMINGS and keep hardware default timings,
++ * exactly as the vendor U-Boot does.
++ */
++NAND_ECC_CAPS_SINGLE(denali_zx279131_ecc_caps, denali_calc_ecc_bytes,
++		     512, 8, 15);
++
++static const struct denali_dt_data denali_zx279131_data = {
++	.caps = DENALI_CAP_HW_ECC_FIXUP,
++	.ecc_caps = &denali_zx279131_ecc_caps,
++};
++
+ static const struct of_device_id denali_nand_dt_ids[] = {
+ 	{
+ 		.compatible = "altr,socfpga-denali-nand",
+@@ -73,6 +86,10 @@
+ 	{
+ 		.compatible = "socionext,uniphier-denali-nand-v5b",
+ 		.data = &denali_uniphier_v5b_data,
++	},
++	{
++		.compatible = "denali,denali-nand-dt",
++		.data = &denali_zx279131_data,
+ 	},
+ 	{ /* sentinel */ }
+ };
+@@ -145,17 +162,33 @@
+ 	if (IS_ERR(denali->host))
+ 		return PTR_ERR(denali->host);
+ 
+-	dt->clk = devm_clk_get_enabled(dev, "nand");
++	/* Legacy bindings (e.g. ZX279131) describe no clocks at all. */
++	dt->clk = devm_clk_get_optional(dev, "nand");
+ 	if (IS_ERR(dt->clk))
+ 		return PTR_ERR(dt->clk);
+-
+-	dt->clk_x = devm_clk_get_enabled(dev, "nand_x");
++	if (dt->clk) {
++		ret = clk_prepare_enable(dt->clk);
++		if (ret)
++			return ret;
++	}
++
++	dt->clk_x = devm_clk_get_optional(dev, "nand_x");
+ 	if (IS_ERR(dt->clk_x))
+ 		return PTR_ERR(dt->clk_x);
+-
+-	dt->clk_ecc = devm_clk_get_enabled(dev, "ecc");
++	if (dt->clk_x) {
++		ret = clk_prepare_enable(dt->clk_x);
++		if (ret)
++			return ret;
++	}
++
++	dt->clk_ecc = devm_clk_get_optional(dev, "ecc");
+ 	if (IS_ERR(dt->clk_ecc))
+ 		return PTR_ERR(dt->clk_ecc);
++	if (dt->clk_ecc) {
++		ret = clk_prepare_enable(dt->clk_ecc);
++		if (ret)
++			return ret;
++	}
+ 
+ 	dt->rst = devm_reset_control_get_optional_shared(dev, "nand");
+ 	if (IS_ERR(dt->rst))
