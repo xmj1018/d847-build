@@ -108,6 +108,32 @@ jobs:
           cat ../D847-刷机工程/target/image/generic.mk >> target/linux/zx279131/image/generic.mk
           # 6) config
           cp ../D847-刷机工程/configs/d847.initramfs.config .config
+          # 7) MT7916 WiFi 固件三件套 + EEPROM 注入到 rootfs /lib/firmware/mediatek/
+          #    上游 CONFIG_PACKAGE_mt7916-firmware=y 编出的包是空的(/lib/firmware/mediatek/
+          #    实测为空), 导致 mt7915e probe 失败 error -12、LuCI 无"无线"菜单。
+          #    这里用官方固件文件直接覆盖 files/ 目录(编译时会被复制进 rootfs), 绕开空包。
+          mkdir -p files/lib/firmware/mediatek
+          cp ../D847-刷机工程/files/lib/firmware/mediatek/mt7916_rom_patch.bin files/lib/firmware/mediatek/
+          cp ../D847-刷机工程/files/lib/firmware/mediatek/mt7916_wa.bin files/lib/firmware/mediatek/
+          cp ../D847-刷机工程/files/lib/firmware/mediatek/mt7916_wm.bin files/lib/firmware/mediatek/
+          cp ../D847-刷机工程/files/lib/firmware/mediatek/mt7916_eeprom.bin files/lib/firmware/mediatek/
+          echo "  OK: MT7916 固件四件套已注入 files/lib/firmware/mediatek/"
+          ls -l files/lib/firmware/mediatek/
+          # 8) 保证无线开机自启: 上游 initramfs 自带 /etc/config/wireless(radio0=2.4G/radio1=5G),
+          #    但固件缺失时 wifi 起不来。固件补齐后, 加 uci-defaults 确保无线 enabled+存配置。
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/99-d847-wifi <<'SH'
+          #!/bin/sh
+          # 确保两个 radio 不被禁用(上游可能默认 disabled=1)
+          uci -q set wireless.radio0.disabled='0'
+          uci -q set wireless.radio1.disabled='0'
+          uci -q set wireless.default_radio0.disabled='0'
+          uci -q set wireless.default_radio1.disabled='0'
+          uci commit wireless
+          exit 0
+          SH
+          chmod +x files/etc/uci-defaults/99-d847-wifi
+          echo "  OK: 无线开机自启 uci-defaults 已注入"
           echo "=== 注入完成, 校验 ==="
           ls -l target/linux/zx279131/dts/zx279131-sk-d847.dts
           grep -q 'zxic,zx-denali-nand' target/linux/zx279131/dts/zx279131.dtsi \
