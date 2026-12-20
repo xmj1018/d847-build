@@ -3,8 +3,9 @@ name: SK-D847 猫路由一体 (czghzh/openwrt 最新 · zx279131 · initramfs.it
 # ============================================================
 # 目标: Skyworth SK-D847 (ZX279131) 插光纤 PON O5 + PPPoE + WiFi6
 # 基座: czghzh/openwrt main 最新 (Linux 6.18, 原生 zx279131 target)
-#       —— 该作者已适配 ZX279131，含全套 PON 驱动/MT76 WiFi，D847 与
-#          F7610U 同源（同芯片/同 GN28L95/同双 PCIe），只差板级 DTS。
+#       —— 该作者已适配 ZX279131 通用 SoC 支持(PON 驱动/MT76 WiFi/内核)。
+#          上游只带 F7610U/F7610M0 两个板级 DTS，没有 D847；本工程自行提供
+#          D847 专属板级 DTS —— 用的是从原厂 DTB 反推的真实定义，不照抄 F7610U。
 # 做法: 注入 D847 板级文件 -> 编 initramfs.itb -> 套进原厂 FIT 外壳
 #       无 UBI，整包写 kernel1(mtd6)，保 kernel0 回退。
 # BTF/插件: BTF 源码自带(config-6.18 已开 DEBUG_INFO_BTF), 只显式固化防翻转;
@@ -85,7 +86,7 @@ jobs:
           head -20 target/linux/zx279131/Makefile
           grep -q 'KERNEL_PATCHVER:=6.18' target/linux/zx279131/Makefile \
             && echo "OK: 6.18 内核" || echo "WARN: 内核版本变化, 以实际为准"
-          echo "=== 现有 DTS (应含 f7610u 模板) ==="
+          echo "=== 上游 DTS 模板(仅作参考, D847 DTS 由本工程注入) ==="
           ls target/linux/zx279131/dts/
 
       - name: Inject D847 板级文件
@@ -134,6 +135,24 @@ jobs:
           SH
           chmod +x files/etc/uci-defaults/99-d847-wifi
           echo "  OK: 无线开机自启 uci-defaults 已注入"
+          # 9) 网络：D847 用【自己的】compatible(skyworth,sk-d847)，不再伪装 f7610u。
+          #    因此在 02_network 里给 D847 加独立 case：lan1~4 桥 br-lan + pon0 做 WAN，
+          #    不预置任何 WAN 拨号/VLAN/IP(用户进系统后自己设)。
+          #    MAC 读取复用平台通用函数 zte_paramtag_read_mac(读 parameter-tags, 非 F7610U 专属)。
+          NET=target/linux/zx279131/base-files/etc/board.d/02_network
+          python3 - <<'PYEOF'
+          p = "target/linux/zx279131/base-files/etc/board.d/02_network"
+          s = open(p).read()
+          if "skyworth,sk-d847" not in s:
+              s = s.replace(
+                  'case "$(board_name)" in\nzte,f7610m0|\\',
+                  'case "$(board_name)" in\nskyworth,sk-d847|\\\nzte,f7610m0|\\'
+              )
+              open(p, "w").write(s)
+          print("  02_network D847 case:", "OK" if "skyworth,sk-d847" in s else "FAILED")
+          PYEOF
+          grep -q 'skyworth,sk-d847' "$NET" \
+            && echo "OK: 02_network 已加入 D847 网络 case" || { echo "FATAL: 02_network D847 case 注入失败"; exit 1; }
           echo "=== 注入完成, 校验 ==="
           ls -l target/linux/zx279131/dts/zx279131-sk-d847.dts
           grep -q 'zxic,zx-denali-nand' target/linux/zx279131/dts/zx279131.dtsi \
@@ -255,7 +274,7 @@ jobs:
           make defconfig
           echo "=== 校验目标机型 ==="
           # 真正决定默认 profile 的是旧式 TARGET_<board>_<subtarget>_DEVICE_* 符号；
-          # 新式 TARGET_DEVICE_* 只管 DEVICE_PACKAGES。两个都要在，避免回落 F7610U。
+          # 新式 TARGET_DEVICE_* 只管 DEVICE_PACKAGES。两个都要在，确保选中 D847 profile。
           grep -q 'CONFIG_TARGET_zx279131_generic_DEVICE_skyworth_sk_d847=y' .config \
             && echo "OK: D847 profile 已选中" || { echo "FATAL: D847 profile 未选中"; exit 1; }
           grep -q 'CONFIG_TARGET_DEVICE_zx279131_generic_DEVICE_skyworth_sk_d847=y' .config \
