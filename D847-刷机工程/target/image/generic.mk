@@ -19,8 +19,10 @@ define Device/skyworth_sk_d847
   # 默认推导会得到 zx279131-sk_d847(下划线)，显式指向真实 DTS 文件名
   DEVICE_DTS := zx279131-sk-d847
   # 不设 KERNEL_IN_UBI：kernel FIT 独立写 kernel1，不放进 UBI（U-Boot 不认 UBI）
-  # IMAGES 只出 factory-ubi.bin（纯 rootfs UBI，rootfs_data autoresize 填满分区）；
-  # kernel FIT 由 Device/FitImage 的 KERNEL 链单独产出 *-uImage.itb。
+  # KERNEL_INSTALL=1：把 Device/FitImage 的 KERNEL 链产物 *-uImage.itb 复制到 bin/targets/，
+  # 否则 IMAGES 只出 factory-ubi.bin，kernel FIT 留在 KDIR 里不会被 artifact/release 收集。
+  # IMAGES 只出 factory-ubi.bin（纯 rootfs UBI，rootfs_data autoresize 填满分区）。
+  KERNEL_INSTALL := 1
   IMAGES := factory-ubi.bin
   IMAGE/factory-ubi.bin := append-ubi
   DEVICE_PACKAGES += \
