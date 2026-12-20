@@ -93,13 +93,15 @@ jobs:
           cd wrt
           # 1) DTS（板级）
           cp ../D847-刷机工程/target/dts/zx279131-sk-d847.dts target/linux/zx279131/dts/
-          # 2) DTSI（注入 Denali NAND 控制器节点，原厂 DTB 实证）
+          # 2) DTSI（Denali NAND 节点: zxic,zx-denali-nand + 3 fixed clocks,
+          #    照抄 ZWRT 已在同款 98:da:90:15 256MiB 并行 NAND 上验证的写法）
           cp ../D847-刷机工程/kernel/zx279131.dtsi \
              target/linux/zx279131/dts/zx279131.dtsi
-          # 3) 内核补丁：让主线 denali_dt 接受 legacy "denali,denali-nand-dt"
-          cp ../D847-刷机工程/kernel/013-mtd-nand-denali-add-zx279131-legacy-binding.patch \
+          # 3) 内核补丁：ZWRT 的 zxic,zx-denali-nand 驱动（强制 PIO + 自动 ECC
+          #    匹配 U-Boot strap），已验证可打到 Linux 6.18
+          cp ../D847-刷机工程/kernel/013-mtd-nand-denali-zte-zx279131.patch \
              target/linux/zx279131/patches-6.18/
-          # 4) subtarget 内核配置：打开 MTD_NAND_DENALI_DT
+          # 4) subtarget 内核配置：打开 Denali + MTD_OF_PARTS + MFD_SYSCON
           cp ../D847-刷机工程/kernel/config-6.18 \
              target/linux/zx279131/generic/config-6.18
           # 5) 设备定义追加到 generic.mk
@@ -108,9 +110,11 @@ jobs:
           cp ../D847-刷机工程/configs/d847.initramfs.config .config
           echo "=== 注入完成, 校验 ==="
           ls -l target/linux/zx279131/dts/zx279131-sk-d847.dts
-          grep -q 'denali,denali-nand-dt' target/linux/zx279131/dts/zx279131.dtsi \
-            && echo "OK: Denali NAND 节点已注入 DTSI" || { echo "FATAL: DTSI 未注入"; exit 1; }
-          ls -l target/linux/zx279131/patches-6.18/013-mtd-nand-denali-add-zx279131-legacy-binding.patch
+          grep -q 'zxic,zx-denali-nand' target/linux/zx279131/dts/zx279131.dtsi \
+            && echo "OK: ZWRT Denali NAND 节点已注入 DTSI" || { echo "FATAL: DTSI 未注入"; exit 1; }
+          grep -q 'zxic,zx-denali-nand' target/linux/zx279131/patches-6.18/013-mtd-nand-denali-zte-zx279131.patch \
+            && echo "OK: ZWRT Denali 驱动补丁已注入" || { echo "FATAL: 补丁未注入"; exit 1; }
+          ls -l target/linux/zx279131/patches-6.18/013-mtd-nand-denali-zte-zx279131.patch
           grep -q 'skyworth_sk_d847' target/linux/zx279131/image/generic.mk \
             && echo "OK: 设备定义已注入" || { echo "FATAL: 设备注入失败"; exit 1; }
 
@@ -239,16 +243,20 @@ jobs:
           done
           echo "=== 校验 WiFi ==="
           grep -E 'CONFIG_PACKAGE_(kmod-mt7915e|mt7916-firmware|wpad-openssl)=' .config || true
-          echo "=== 校验 Denali 并行 NAND 驱动（D847 flash 识别的关键）==="
+          echo "=== 校验 Denali 并行 NAND 驱动（D847 flash 识别的关键, ZWRT-proven）==="
           grep -q '^CONFIG_MTD_RAW_NAND=y$' target/linux/zx279131/generic/config-6.18 \
             && echo "  OK: Raw/parallel NAND 已启用" || { echo "FATAL: MTD_RAW_NAND 未启用，Denali 入口不可见"; exit 1; }
           grep -q '^CONFIG_MTD_NAND_DENALI_DT=y$' target/linux/zx279131/generic/config-6.18 \
             && echo "  OK: Denali DT NAND 驱动已启用" || { echo "FATAL: Denali DT NAND 未启用，/proc/mtd 将为空"; exit 1; }
           grep -q '^CONFIG_MTD_NAND_DENALI=y$' target/linux/zx279131/generic/config-6.18 \
             && echo "  OK: Denali NAND core 已启用" || echo "  WARN: Denali core 未显式启用"
-          grep -q 'depends on HAS_DMA && OF && HAS_IOMEM' target/linux/zx279131/patches-6.18/013-mtd-nand-denali-add-zx279131-legacy-binding.patch \
-            && echo "  OK: Denali Kconfig 已去掉 arm64 缺失的 HAVE_CLK 依赖" \
-            || { echo "FATAL: Denali Kconfig 依赖未修正，CONFIG 会被静默丢弃"; exit 1; }
+          grep -q '^CONFIG_MTD_OF_PARTS=y$' target/linux/zx279131/generic/config-6.18 \
+            && echo "  OK: fixed-partitions 解析已启用" || { echo "FATAL: MTD_OF_PARTS 缺失，分区不会出现"; exit 1; }
+          grep -q '^CONFIG_MFD_SYSCON=y$' target/linux/zx279131/generic/config-6.18 \
+            && echo "  OK: syscon（strap ECC 兜底）已启用" || echo "  WARN: MFD_SYSCON 未启用"
+          grep -q 'zxic,zx-denali-nand' target/linux/zx279131/patches-6.18/013-mtd-nand-denali-zte-zx279131.patch \
+            && echo "  OK: ZWRT zxic,zx-denali-nand 驱动补丁已就位" \
+            || { echo "FATAL: ZWRT Denali 补丁缺失"; exit 1; }
           echo "=== 校验 BTF 内核支持（源码自带，用户后续自装 HONK 需要）==="
           for s in CONFIG_KERNEL_DEBUG_INFO=y CONFIG_KERNEL_DEBUG_INFO_BTF=y \
                    CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES=y CONFIG_KERNEL_MODULE_ALLOW_BTF_MISMATCH=y \
