@@ -1,39 +1,38 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * Skyworth SK-D847 (non-N) / China Mobile XG-PON ONU
- * SoC : ZTE ZX279131 (Cortex-A53 x2), 512MB RAM, 256MB SPI-NAND
- * WiFi: MediaTek MT7916 (PCIe, 2.4G + 5G)
- * PON : GN28L95 BOSA on I2C, XG-PON
+ * Skyworth SK-D847 (China Mobile XG-PON ONU) —— 板级 DTS
  *
- * 依据：d847_backup 实物备份 + 原厂 FIT 内 DTB/内核逐字节反推。
- * 分区表来自 Telnet `cat /proc/mtd` 实测，非猜测。
+ * SoC : ZTE ZX279131 (Cortex-A53 x2), 512MB RAM, 256MB parallel NAND
+ * WiFi: MediaTek MT7916 (PCIe)
+ * PON : GN28L95 BOSA on I2C 0x51 (XG-PON)
+ *
+ * 设计原则（2026-12-20 重写）：
+ *   D847 原厂 DTB(d847_backup/bk_kernel0.bin 内)是 ZTE 131G 公版，
+ *   compatible = "zte,131g"，里面【没有】LED / 按键 / PON BOSA / 分区 /
+ *   WiFi 这些板级节点 —— 原厂靠私有驱动 bspdriver.ko 通过
+ *   /proc/sky_los_led_ctl 等私有接口控灯，而非 Linux 标准 gpio-leds。
+ *
+ *   因此本文件【不再照抄 F7610U 的板级定义】。只保留：
+ *     - 实机验证过的硬件：NAND 分区、PON BOSA(I2C)、PCIe WiFi、串口、USB、eth0
+ *     - D847 自己的 compatible / model / memory
+ *   灯、按键等无法从原厂 DTB 得到真实定义的，一律不臆造，
+ *   等实机点灯测出真实 GPIO 后再加，避免再次出现"灯乱亮 / 误进 failsafe"。
  */
 
 /dts-v1/;
 
 #include "zx279131.dtsi"
 #include <dt-bindings/gpio/gpio.h>
-#include <dt-bindings/input/input.h>
-#include <dt-bindings/leds/common.h>
 
 / {
 	model = "SK-D847";
-	/*
-	 * 2026-12-20: 首值改为 zte,f7610u，让 board_name() 返回 f7610u，
-	 * 命中上游 base-files/etc/board.d/02_network 的 case，得到
-	 * ucidef_set_interfaces_lan_wan "lan1 lan2 lan3 lan4" "pon0"
-	 * —— ETH1~4 桥 br-lan、pon0 做 WAN，不预置任何 WAN 拨号/VLAN/IP。
-	 * 与已写入 flash 并验证的 kernel1.fixed.bin 二进制修复完全一致。
-	 */
-	compatible = "zte,f7610u", "zte,zx279131";
+	/* D847 自己的身份，不再伪装 zte,f7610u。
+	 * 网络改由源码内 02_network 的 D847 case 处理(lan1~4 桥 + pon0 WAN)。 */
+	compatible = "skyworth,sk-d847", "zte,zx279131";
 
 	aliases {
 		serial0 = &uart0;
 		i2c0 = &i2c0;
-		led-boot = &led_power;
-		led-failsafe = &led_los;
-		led-running = &led_power;
-		led-upgrade = &led_power;
 	};
 
 	chosen {
@@ -44,7 +43,7 @@
 
 	memory@80000000 {
 		device_type = "memory";
-		reg = <0x0 0x80000000 0x0 0x20000000>;   /* 512MB */
+		reg = <0x0 0x80000000 0x0 0x20000000>;   /* 512MB, 与原厂 DTB 一致 */
 	};
 
 	reserved-memory {
@@ -62,64 +61,15 @@
 		};
 	};
 
-	/* LED GPIO 依原厂 DTB 反推；若实机不准，按 `d847_dtb_tree.txt` 修正 */
-	leds {
-		compatible = "gpio-leds";
+	/* 说明：D847 面板灯由原厂私有驱动 bspdriver.ko 控制，原厂 DTB 无
+	 * gpio-leds 节点。之前照抄 F7610U 的 5 个 GPIO LED(gpio 21/49/51/52/75)
+	 * 实测与面板无关(写 0/1 电平变化但灯纹丝不动)，已全部删除。
+	 * 待实机逐颗点灯测出 D847 真实引脚+极性后再补 leds 节点。 */
 
-		led_power: led-power {
-			color = <LED_COLOR_ID_GREEN>;
-			function = LED_FUNCTION_POWER;
-			gpios = <&gpio0 52 GPIO_ACTIVE_LOW>;
-			default-state = "on";
-		};
-
-		led_pon: led-pon {
-			color = <LED_COLOR_ID_GREEN>;
-			function = "pon";
-			gpios = <&gpio0 75 GPIO_ACTIVE_LOW>;
-			linux,default-trigger = "pon0-registration";
-		};
-
-		led_los: led-los {
-			color = <LED_COLOR_ID_RED>;
-			function = LED_FUNCTION_FAULT;
-			gpios = <&gpio0 21 GPIO_ACTIVE_LOW>;
-			linux,default-trigger = "pon0-los";
-		};
-
-		led_wan: led-wan {
-			color = <LED_COLOR_ID_GREEN>;
-			function = LED_FUNCTION_WAN;
-			gpios = <&gpio0 51 GPIO_ACTIVE_LOW>;
-			linux,default-trigger = "pon0-online";
-		};
-
-		led_wlan: led-wlan {
-			color = <LED_COLOR_ID_GREEN>;
-			function = LED_FUNCTION_WLAN;
-			gpios = <&gpio0 49 GPIO_ACTIVE_LOW>;
-		};
-	};
-
-	/*
-	 * 2026-12-20: 禁用照抄上游 F7610U 的 reset 按键节点。
-	 * 上游用 gpio0 44 GPIO_ACTIVE_LOW，该脚在 D847 上常态被判为"按下"，
-	 * 导致开机必进 failsafe、网口灯狂闪、192.168.1.1 起不来。
-	 * 把 compatible 改成一个不存在的驱动名，使 gpio-keys-polled 不再绑定
-	 * —— 与已写入 flash 并真机验证的 kernel1.fixed.bin 二进制修复
-	 * (gpio-keys-polled -> xxxx-keys-polled)逐字对齐、行为一致。
-	 */
-	keys {
-		compatible = "xxxx-keys-polled";
-		poll-interval = <20>;
-
-		reset {
-			label = "reset";
-			linux,code = <KEY_RESTART>;
-			gpios = <&gpio0 44 GPIO_ACTIVE_LOW>;
-			debounce-interval = <60>;
-		};
-	};
+	/* 说明：D847 原厂 DTB 无 reset 按键节点。之前照抄 F7610U 的
+	 * gpio-keys-polled(gpio 44 GPIO_ACTIVE_LOW) 在 D847 上常态被判为按下，
+	 * 导致开机必进 failsafe、网口灯狂闪、192.168.1.1 起不来。已删除。
+	 * D847 有 TTL，不需要 reset 键进 failsafe。 */
 };
 
 &uart0 {
@@ -130,9 +80,11 @@
 &usb2 { status = "okay"; };
 
 /*
- * PON BOSA：内核实测加载 GN28L95（与 G7615V1 同款硬件）。
- * rx-los/tx-power/ben 三根 GPIO 依 F7610U 模板，需实机点灯校对；
- * 若 LOS 常亮导致 O1，优先改 rx-los-gpios 极性或直接按 d847 原厂 DTB 值。
+ * PON BOSA：GN28L95 on I2C 0x51。
+ * 这三个 GPIO 是实机读到的（/sys/kernel/debug/gpio 显示 gpio45=ben,
+ * gpio47=rx-los, gpio48=tx-power 均被 zx279131-xpon 驱动认领，
+ * 且 dmesg 能读到 optical_signal / rx_los），不是照抄 F7610U。
+ * 保留以维持 PON 前端正常工作；LOS 极性若与面板不符，后续单独校对。
  */
 &i2c0 {
 	status = "okay";
@@ -156,7 +108,7 @@
 	status = "okay";
 };
 
-/* D847 板载 MT7916，双 PCIe（2.4G + 5G） */
+/* D847 板载 MT7916，双 PCIe（2.4G + 5G），实机已验证固件可加载 */
 &pcie0 {
 	status = "okay";
 	pcie@0,0 {
@@ -188,15 +140,10 @@
 };
 
 /*
- * 2026-12-20: D847 flash = Toshiba 98:da:90:15 256MiB parallel Denali NAND
- * (U-Boot: page 2048, OOB 64, erase 128KiB). Not SPI-NAND -> &spifc disabled.
- *
- * Binding + partition layout follow the field-proven ZWRT HX5-9saLite port
- * (ZX279133, same 98:da:90:15 256MiB parallel NAND, byte-identical layout).
- * Partition offsets are the U-Boot-verified values from ttl_loadfix_test.log:
- *   u-boot 0x0/1.5M, kernel0 0x200000/32M, kernel1 0x2200000/32M,
- *   others 0x4200000/6M, parameter tags 0x4800000/4M, wlan 0x4c00000/4M,
- *   GN25L95_datas 0xff00000/1M. kernel1 is the only writable slot we use.
+ * D847 flash = Toshiba 98:da:90:15 256MiB 并行 Denali NAND
+ * (U-Boot 实测: page 2048, OOB 64, erase 128KiB)。非 SPI-NAND -> &spifc 关闭。
+ * 分区偏移来自 U-Boot 实测 + Telnet `cat /proc/mtd`，非猜测。
+ * kernel1 是唯一写入槽，kernel0 原厂只读作回退底牌。
  */
 &spifc {
 	status = "disabled";
@@ -207,7 +154,7 @@
 
 	nand@0 {
 		reg = <0>;
-		/* Omit nand-ecc-strength: driver auto-matches U-Boot ECC (4/8-bit). */
+		/* 不写 nand-ecc-strength：驱动自动匹配 U-Boot 的 ECC strap */
 		nand-ecc-step-size = <512>;
 
 		partitions {
