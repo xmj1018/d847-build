@@ -287,3 +287,8 @@ CONFIG_MTD_NAND=y
 CONFIG_MTD_NAND_CORE=y
 CONFIG_MTD_NAND_DENALI=y
 CONFIG_MTD_NAND_DENALI_DT=y
+# 2026-12-20: ZWRT-proven Denali setup needs fixed-partitions parsing and
+# boot-ctrl syscon (strap ECC fallback). Without MTD_OF_PARTS /proc/mtd is
+# header-only even when the driver probes OK.
+CONFIG_MTD_OF_PARTS=y
+CONFIG_MFD_SYSCON=y
