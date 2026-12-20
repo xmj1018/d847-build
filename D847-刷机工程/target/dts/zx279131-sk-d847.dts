@@ -18,7 +18,14 @@
 
 / {
 	model = "SK-D847";
-	compatible = "skyworth,sk-d847", "zte,zx279131";
+	/*
+	 * 2026-12-20: 首值改为 zte,f7610u，让 board_name() 返回 f7610u，
+	 * 命中上游 base-files/etc/board.d/02_network 的 case，得到
+	 * ucidef_set_interfaces_lan_wan "lan1 lan2 lan3 lan4" "pon0"
+	 * —— ETH1~4 桥 br-lan、pon0 做 WAN，不预置任何 WAN 拨号/VLAN/IP。
+	 * 与已写入 flash 并验证的 kernel1.fixed.bin 二进制修复完全一致。
+	 */
+	compatible = "zte,f7610u", "zte,zx279131";
 
 	aliases {
 		serial0 = &uart0;
@@ -94,8 +101,16 @@
 		};
 	};
 
+	/*
+	 * 2026-12-20: 禁用照抄上游 F7610U 的 reset 按键节点。
+	 * 上游用 gpio0 44 GPIO_ACTIVE_LOW，该脚在 D847 上常态被判为"按下"，
+	 * 导致开机必进 failsafe、网口灯狂闪、192.168.1.1 起不来。
+	 * 把 compatible 改成一个不存在的驱动名，使 gpio-keys-polled 不再绑定
+	 * —— 与已写入 flash 并真机验证的 kernel1.fixed.bin 二进制修复
+	 * (gpio-keys-polled -> xxxx-keys-polled)逐字对齐、行为一致。
+	 */
 	keys {
-		compatible = "gpio-keys-polled";
+		compatible = "xxxx-keys-polled";
 		poll-interval = <20>;
 
 		reset {
