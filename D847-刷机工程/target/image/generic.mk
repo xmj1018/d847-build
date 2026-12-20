@@ -1,8 +1,13 @@
 # SK-D847 设备定义 —— 追加到 czghzh/openwrt 的 target/linux/zx279131/image/generic.mk
 #
-# 关键：D847 无 UBI，kernel0/kernel1 是两套独立 FIT。
-# 这里只产出 initramfs.itb（kernel+gzip+dtb 的 FIT，rootfs 在 initramfs 内），
-# 通过 FIT 套壳脚本 + Telnet 写 kernel1，不动 UBI，保 kernel0 回退。
+# 方案A UBI 持久版（2026-12-20）：
+#   D847 的 U-Boot 2016.01 是原厂私有 bootcmd（bootm 0x880001e0 从 kernel1 读 FIT），
+#   不认 UBI。所以 kernel 与 rootfs 分开：
+#     - kernel FIT（kernel+dtb，无 rootfs）写 kernel1，U-Boot 照常 bootm
+#     - rootfs UBI（squashfs rootfs + rootfs_data overlay）写独立 rootfs 分区
+#     - U-Boot bootargs 传 root=ubi0:rootfs rw rootfstype=squashfs ubi.mtd=N
+#   密码、uci（含灯 trigger）写进 rootfs_data，重启不再丢失。
+#   kernel0 原厂只读作回退底牌，保持不动。
 
 define Device/skyworth_sk_d847
   $(call Device/FitImage)
@@ -13,11 +18,11 @@ define Device/skyworth_sk_d847
   PAGESIZE := 2048
   # 默认推导会得到 zx279131-sk_d847(下划线)，显式指向真实 DTS 文件名
   DEVICE_DTS := zx279131-sk-d847
-  # 不设 KERNEL_IN_UBI -> 不进 UBI，走独立 FIT
-  # 不自定义 IMAGES：CONFIG_TARGET_ROOTFS_INITRAMFS=y 时，
-  # Device/FitImage 的 KERNEL_INITRAMFS 会自动产出 *-initramfs-uImage.itb。
-  # 自定义 IMAGE/initramfs.itb 会把 rootfs 当成 $@ 传给 fit-zx，导致构建失败。
-  IMAGES :=
+  # 不设 KERNEL_IN_UBI：kernel FIT 独立写 kernel1，不放进 UBI（U-Boot 不认 UBI）
+  # IMAGES 只出 factory-ubi.bin（纯 rootfs UBI，rootfs_data autoresize 填满分区）；
+  # kernel FIT 由 Device/FitImage 的 KERNEL 链单独产出 *-uImage.itb。
+  IMAGES := factory-ubi.bin
+  IMAGE/factory-ubi.bin := append-ubi
   DEVICE_PACKAGES += \
 	kmod-gpio-button-hotplug \
 	kmod-zx279131-xpon airoha-ponctl airoha-pond luci-app-pon \
