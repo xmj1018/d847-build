@@ -15,8 +15,9 @@
  *   因此本文件【不再照抄 F7610U 的板级定义】。只保留：
  *     - 实机验证过的硬件：NAND 分区、PON BOSA(I2C)、PCIe WiFi、串口、USB、eth0
  *     - D847 自己的 compatible / model / memory
- *   灯、按键等无法从原厂 DTB 得到真实定义的，一律不臆造，
- *   等实机点灯测出真实 GPIO 后再加，避免再次出现"灯乱亮 / 误进 failsafe"。
+ *   灯：2026-12-20 已在 D847 实机用逐颗二分点灯法测出面板 4 颗灯的真实
+ *   GPIO（见下方 leds 节点），全部低电平点亮。这是实测值，不是照抄 F7610U。
+ *   按键：原厂无 reset 键，删除，避免误进 failsafe。
  */
 
 /dts-v1/;
@@ -61,10 +62,47 @@
 		};
 	};
 
-	/* 说明：D847 面板灯由原厂私有驱动 bspdriver.ko 控制，原厂 DTB 无
-	 * gpio-leds 节点。之前照抄 F7610U 的 5 个 GPIO LED(gpio 21/49/51/52/75)
-	 * 实测与面板无关(写 0/1 电平变化但灯纹丝不动)，已全部删除。
-	 * 待实机逐颗点灯测出 D847 真实引脚+极性后再补 leds 节点。 */
+	/* ===== D847 面板 LED —— 2026-12-20 实机逐颗二分点灯法实测 =====
+	 * 方法：TTL console 把 96 个 GPIO 分批拉低/拉高，用户看面板哪颗灯亮，
+	 * 二分定位到具体脚。全部【低电平点亮】=> GPIO_ACTIVE_LOW。
+	 * sysfs 全局号 = 512 + chip内偏移；&gpio0 N 用 chip 内偏移。
+	 *   电源灯   sysfs 554 = &gpio0 42  常亮
+	 *   注册灯   sysfs 581 = &gpio0 69  pon0-registration
+	 *   光信号红 sysfs 529 = &gpio0 17  pon0-los
+	 *   上网绿   sysfs 535 = &gpio0 23  pon0-online
+	 * 交叉验证：只拉低这 4 脚 -> 恰好这 4 颗亮、其余全灭，映射唯一确定。
+	 * 之前照抄 F7610U 的 21/49/51/52/75 是错的(对应 sysfs 533/561/563/564/587)，
+	 * 实测写 0/1 电平变但面板灯不动，已删除。
+	 * USB 灯 / 无线灯 / 网口灯不归这 96 个 GPIO 控制(全拉低/拉高均无反应)，
+	 * 走硬件默认或 PHY，不在本节点定义。
+	 */
+	leds {
+		compatible = "gpio-leds";
+
+		led_power: power {
+			label = "green:power";
+			gpios = <&gpio0 42 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "default-on";
+		};
+
+		led_pon: pon {
+			label = "green:pon";
+			gpios = <&gpio0 69 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "pon0-registration";
+		};
+
+		led_los: los {
+			label = "red:fault";
+			gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "pon0-los";
+		};
+
+		led_wan: wan {
+			label = "green:wan";
+			gpios = <&gpio0 23 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "pon0-online";
+		};
+	};
 
 	/* 说明：D847 原厂 DTB 无 reset 按键节点。之前照抄 F7610U 的
 	 * gpio-keys-polled(gpio 44 GPIO_ACTIVE_LOW) 在 D847 上常态被判为按下，
