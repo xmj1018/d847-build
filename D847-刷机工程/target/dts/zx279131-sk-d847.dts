@@ -173,19 +173,15 @@
 };
 
 /*
- * 2026-12-20 重大修正：D847 的 flash 不是 SPI-NAND！
+ * 2026-12-20: D847 flash = Toshiba 98:da:90:15 256MiB parallel Denali NAND
+ * (U-Boot: page 2048, OOB 64, erase 128KiB). Not SPI-NAND -> &spifc disabled.
  *
- * 原厂 DTB 实证：
- *   soc/nand@01080000  compatible = "denali,denali-nand-dt"
- *                      reg = <0 0x1000000 0 0x80000>, <0 0x1080000 0 0x80000>
- *                      interrupts = <0 0x23 4>, status = "okay"
- *   soc/spifc@0x10d0f000 status = "disabled"
- * U-Boot: NAND id 98 da 90 15 = Toshiba TC58NVG1S3H, 256MiB 8-bit SLC
- *         page 2048, OOB 64, erase 128KiB (并行 NAND，不是 SPI)
- * 之前 &spifc + "spi-nand" 是根本性错配，probe 必然 -110。
- *
- * 先只启用控制器 + 一个 chip 节点，不定义分区：整片注册为 /dev/mtd0，
- * 验证驱动读 ID / 几何参数正确后，再按实机定分区表。
+ * Binding + partition layout follow the field-proven ZWRT HX5-9saLite port
+ * (ZX279133, same 98:da:90:15 256MiB parallel NAND, byte-identical layout).
+ * Partition offsets are the U-Boot-verified values from ttl_loadfix_test.log:
+ *   u-boot 0x0/1.5M, kernel0 0x200000/32M, kernel1 0x2200000/32M,
+ *   others 0x4200000/6M, parameter tags 0x4800000/4M, wlan 0x4c00000/4M,
+ *   GN25L95_datas 0xff00000/1M. kernel1 is the only writable slot we use.
  */
 &spifc {
 	status = "disabled";
@@ -194,9 +190,55 @@
 &nand {
 	status = "okay";
 
-	chip@0 {
+	nand@0 {
 		reg = <0>;
-		label = "sk-d847-nand";
-		/* 分区表暂不定义，待驱动验证后补 */
+		/* Omit nand-ecc-strength: driver auto-matches U-Boot ECC (4/8-bit). */
+		nand-ecc-step-size = <512>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "u-boot";
+				reg = <0x00000000 0x00180000>;
+				read-only;
+			};
+
+			partition@200000 {
+				label = "kernel0";
+				reg = <0x00200000 0x02000000>;
+				read-only;
+			};
+
+			partition@2200000 {
+				label = "kernel1";
+				reg = <0x02200000 0x02000000>;
+			};
+
+			partition@4200000 {
+				label = "others";
+				reg = <0x04200000 0x00600000>;
+			};
+
+			partition@4800000 {
+				label = "parameter tags";
+				reg = <0x04800000 0x00400000>;
+				read-only;
+			};
+
+			partition@4c00000 {
+				label = "wlan";
+				reg = <0x04c00000 0x00400000>;
+				read-only;
+			};
+
+			partition@ff00000 {
+				label = "GN25L95_datas";
+				reg = <0x0ff00000 0x00100000>;
+				read-only;
+			};
+		};
 	};
 };
