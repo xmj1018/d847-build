@@ -94,7 +94,9 @@
 		led_los: los {
 			label = "red:fault";
 			gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;
-			linux,default-trigger = "pon0-los";
+			/* 2026-12-20 实测：BOSA 没插光纤仍报 rx_los=0，pon0-los 不触发 -> 红灯不亮。
+			 * 用户现场确认切 timer 即闪，且要"常闪红灯"。改用 timer 固化（开机即闪，持久）。 */
+			linux,default-trigger = "timer";
 		};
 
 		led_wan: wan {
@@ -181,7 +183,16 @@
  * D847 flash = Toshiba 98:da:90:15 256MiB 并行 Denali NAND
  * (U-Boot 实测: page 2048, OOB 64, erase 128KiB)。非 SPI-NAND -> &spifc 关闭。
  * 分区偏移来自 U-Boot 实测 + Telnet `cat /proc/mtd`，非猜测。
- * kernel1 是唯一写入槽，kernel0 原厂只读作回退底牌。
+ *
+ * 方案A UBI 持久版（2026-12-20，用户拍板：分区可改，但 wlan/PON 数据区不动）：
+ *   - kernel1 仍写 kernel FIT（kernel+dtb，无 rootfs），U-Boot 照常 bootm
+ *   - 新增 rootfs 分区（mtd6，0x5000000 起 96MiB）—— UBI：squashfs rootfs
+ *     + rootfs_data(overlay, autoresize)，密码/uci/灯设置写这里，重启不丢
+ *   - U-Boot bootargs 传 root=ubi0:rootfs rw rootfstype=squashfs ubi.mtd=6
+ *   - 【绝对不动】wlan(0x4c00000 无线校准)、GN25L95_datas(0xff00000 PON 数据)、
+ *     parameter tags(0x4800000 MAC)、others(0x4200000 启动参数)、kernel0(原厂回退)
+ *   - 0x5000000~0xff00000 原厂空闲区，取 0x5000000~0xb000000 做 rootfs，
+ *     后续 0xb000000~0xff00000 仍空闲，不影响任何原厂数据。
  */
 &spifc {
 	status = "disabled";
@@ -232,6 +243,13 @@
 				label = "wlan";
 				reg = <0x04c00000 0x00400000>;
 				read-only;
+			};
+
+			/* 方案A 新增：UBI rootfs。96MiB，rootfs_data autoresize 填满。
+			 * 位于原厂空闲区，不触碰 wlan / PON 数据 / 参数区。 */
+			partition@5000000 {
+				label = "rootfs";
+				reg = <0x05000000 0x06000000>;
 			};
 
 			partition@ff00000 {
