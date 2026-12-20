@@ -104,20 +104,46 @@
 
 		/*
 		 * ZX279131 parallel NAND controller (Denali IP).
-		 * Taken verbatim from the SK-D847 vendor DTB:
-		 *   nand@01080000: reg = <0 0x1000000 0 0x80000>,
-		 *                        <0 0x1080000 0 0x80000>;
-		 *                  interrupts = <0 0x23 4>;
-		 * The vendor DT uses the legacy "denali,denali-nand-dt"
-		 * binding (no clocks, no child chip nodes by default).
+		 * 2026-12-20: adopt the field-proven ZWRT binding for the SAME
+		 * Toshiba 98:da:90:15 256MiB parallel Denali NAND (ZX279133).
+		 *   - "zxic,zx-denali-nand" selects the ZTE data override
+		 *     (forced PIO + auto ECC matching the bootloader's setting).
+		 *     "denali,denali-nand-dt" kept as fallback compat.
+		 *   - Mainline denali_dt.c requires 3 clocks via
+		 *     devm_clk_get_enabled(); supply fixed clocks like ZWRT.
+		 *   - reg/interrupt stay verbatim from the SK-D847 vendor DTB.
 		 */
+		nand_wclk: clock-nand-wclk {
+			compatible = "fixed-clock";
+			#clock-cells = <0>;
+			clock-frequency = <25000000>;
+			clock-output-names = "nand_wclk";
+		};
+
+		nand_xclk: clock-nand-xclk {
+			compatible = "fixed-clock";
+			#clock-cells = <0>;
+			clock-frequency = <100000000>;
+			clock-output-names = "nand_xclk";
+		};
+
+		nand_ecc_clk: clock-nand-ecc-clk {
+			compatible = "fixed-clock";
+			#clock-cells = <0>;
+			clock-frequency = <100000000>;
+			clock-output-names = "nand_ecc_clk";
+		};
+
 		nand: nand@01080000 {
-			compatible = "denali,denali-nand-dt";
+			compatible = "zxic,zx-denali-nand", "denali,denali-nand-dt";
 			reg = <0x0 0x01000000 0x0 0x00080000>,
 			      <0x0 0x01080000 0x0 0x00080000>;
 			reg-names = "denali_reg", "nand_data";
 			interrupts = <GIC_SPI 35 IRQ_TYPE_LEVEL_HIGH>;
-			dma-mask = <0xffffffff>;
+			clocks = <&nand_wclk>, <&nand_xclk>, <&nand_ecc_clk>;
+			clock-names = "nand", "nand_x", "ecc";
+			bbt-use-ram;
+			nand-ecc-strength-mask = <0x300000>;
 			#address-cells = <1>;
 			#size-cells = <0>;
 			status = "disabled";
