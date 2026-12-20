@@ -1,4 +1,4 @@
-name: SK-D847 猫路由一体 (czghzh/openwrt 最新 · zx279131 · initramfs.itb 套壳)
+name: SK-D847 猫路由一体 (czghzh/openwrt 最新 · zx279131 · UBI 持久版)
 
 # ============================================================
 # 目标: Skyworth SK-D847 (ZX279131) 插光纤 PON O5 + PPPoE + WiFi6
@@ -6,10 +6,17 @@ name: SK-D847 猫路由一体 (czghzh/openwrt 最新 · zx279131 · initramfs.it
 #       —— 该作者已适配 ZX279131 通用 SoC 支持(PON 驱动/MT76 WiFi/内核)。
 #          上游只带 F7610U/F7610M0 两个板级 DTS，没有 D847；本工程自行提供
 #          D847 专属板级 DTS —— 用的是从原厂 DTB 反推的真实定义，不照抄 F7610U。
-# 做法: 注入 D847 板级文件 -> 编 initramfs.itb -> 套进原厂 FIT 外壳
-#       无 UBI，整包写 kernel1(mtd6)，保 kernel0 回退。
-# BTF/插件: BTF 源码自带(config-6.18 已开 DEBUG_INFO_BTF), 只显式固化防翻转;
-#           HONK/OAF 插件本体都不编, 用户后期自行安装(见 README 插件后装说明)。
+# 做法(方案A UBI 持久版 2026-12-20): 注入 D847 板级文件 -> 编 kernel FIT(无 rootfs)
+#       + factory-ubi.bin(squashfs rootfs + rootfs_data overlay)。
+#       kernel FIT 写 kernel1，rootfs UBI 写新分区 mtd6(0x5000000)，
+#       U-Boot bootargs 传 root=ubi0:rootfs ubi.mtd=6 -> 密码/uci/灯设置重启不丢。
+#       kernel0 原厂只读保回退；wlan/PON 数据区不动。
+# BTF/插件: BTF 源码自带(config-6.18 已开 DEBUG_INFO_BTF), 只显式固化防翻转
+#           (HONK 的 eBPF 依赖, 用户后期 apk add HONK 即可);
+#           OAF 全套编进固件: 官方 destan19/OpenAppFilter master 注入, oaf.ko
+#           用本机 6.18 内核现编, 版本天然匹配(见 Inject OAF 步骤)。
+# iStoreOS: 官方源最新全套编进固件(istoreos/istore 商店4件 + istoreos-app-hub
+#           首页全家), MaoFan 保持默认首页(用户实测 iStoreOS 不覆盖猫饭)。
 # 加速: PP硬件流卸载(随网卡驱动默认编,无符号) + flow offload 用户态 + ARM64 CE crypto;
 #       NPU/EIP93/WED 是别的平台/不存在, 不加。
 # 注意: 这是实机验证型编译，未经真机确认前不宣称可拨号。
@@ -216,6 +223,62 @@ jobs:
           chmod +x package/maofan/maofan-data/root/etc/uci-defaults/99-d847-theme
           echo "OK: 默认主题+标题 SK-D847 uci-defaults 已注入 maofan-data"
 
+      - name: Inject OAF (官方最新源码, oaf.ko 用本机 6.18 内核现编)
+        run: |
+          cd wrt
+          # 作者本人源头官方仓库 destan19/OpenAppFilter, master 最新 (不锁旧版本)。
+          # 官方推荐: clone 到 package/OpenAppFilter, 只勾 luci-app-oaf 即自动拉齐
+          # 三件套 (luci-app-oaf + appfilter + kmod-oaf)。oaf.ko 用当前内核现编 ->
+          # 内核版本天然匹配, 解决历史上"czghzh 无 kmod-oaf / 版本不匹配"的问题。
+          git clone --depth=1 https://github.com/destan19/OpenAppFilter.git package/OpenAppFilter
+          echo "=== OAF 注入结果 ==="
+          ls -d package/OpenAppFilter/{oaf,open-app-filter,luci-app-oaf}
+          for p in oaf open-app-filter luci-app-oaf; do
+            [ -f "package/OpenAppFilter/$p/Makefile" ] \
+              && echo "  OK $p/Makefile" || { echo "  FATAL: OAF $p 缺 Makefile"; exit 1; }
+          done
+          echo "=== OAF 版本 ==="
+          grep -h 'PKG_VERSION' package/OpenAppFilter/open-app-filter/Makefile | head -1
+          echo "OK: OAF 官方源码就位 (master 最新)"
+
+      - name: Inject iStoreOS 全套 (官方源最新, 编译进固件)
+        run: |
+          cd wrt
+          # ===== 全部来自 iStoreOS 官方仓库, 不碰第三方、不锁旧版本 =====
+          # ① 商店核心 4 件: istoreos/istore (原 linkease/istore, 已归官方组织)
+          #    luci-app-store / taskd / luci-lib-taskd / luci-lib-xterm
+          # ② 首页全家: istoreos/istoreos-app-hub
+          #    quickstart / luci-app-quickstart / luci-app-istorex
+          #    (quickstart 官方稳定版 v0.18.0, Makefile 内置 PKG_HASH, 二进制从
+          #     istoreos/quickstart release 下载; v0.19.0-rc 是测试版, 不用)
+          git clone --depth=1 https://github.com/istoreos/istore.git /tmp/istore
+          git clone --depth=1 https://github.com/istoreos/istoreos-app-hub.git /tmp/istorehub
+          mkdir -p package/istore
+          # 商店核心 4 件
+          for p in luci-app-store taskd luci-lib-taskd luci-lib-xterm; do
+            cp -a /tmp/istore/luci/$p package/istore/
+            echo "  注入商店核心 $p"
+          done
+          # 首页全家
+          for p in quickstart luci-app-quickstart; do
+            cp -a /tmp/istorehub/apps/quickstart/$p package/istore/
+            echo "  注入首页 $p"
+          done
+          cp -a /tmp/istorehub/apps/istorex/luci-app-istorex package/istore/
+          echo "  注入首页 luci-app-istorex"
+          echo "=== iStoreOS 注入结果 ==="
+          ls -d package/istore/*/
+          for p in luci-app-store taskd luci-lib-taskd luci-lib-xterm quickstart luci-app-quickstart luci-app-istorex; do
+            [ -f "package/istore/$p/Makefile" ] \
+              && echo "  OK $p/Makefile" || { echo "  FATAL: iStoreOS $p 缺 Makefile"; exit 1; }
+          done
+          echo "=== iStoreOS 版本 ==="
+          grep -h 'PKG_VERSION' package/istore/luci-app-store/Makefile | head -1
+          grep -h 'PKG_VERSION' package/istore/quickstart/Makefile | head -1
+          echo "OK: iStoreOS 官方全套就位 (官方源最新)"
+          # MaoFan 主题保持默认: 用户实测 iStoreOS 首页不覆盖猫饭
+          # (99-d847-theme 后执行, 稳住 luci.main.mediaurlbase)。
+
       - name: 注入 librt 虚拟包 provider (App Store 依赖保险)
         run: |
           cd wrt
@@ -279,8 +342,10 @@ jobs:
             && echo "OK: D847 profile 已选中" || { echo "FATAL: D847 profile 未选中"; exit 1; }
           grep -q 'CONFIG_TARGET_DEVICE_zx279131_generic_DEVICE_skyworth_sk_d847=y' .config \
             && echo "OK: D847 设备包符号已选中" || echo "WARN: D847 设备包符号缺失"
+          grep -q '^CONFIG_TARGET_ROOTFS_SQUASHFS=y$' .config \
+            && echo "OK: squashfs 已开启(方案A UBI 持久版)" || { echo "FATAL: squashfs 未开启(不能用 initramfs)"; exit 1; }
           grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS=y$' .config \
-            && echo "OK: initramfs 已开启" || { echo "FATAL: initramfs 未开启"; exit 1; }
+            && { echo "FATAL: initramfs 仍开启, 会覆盖 UBI rootfs, 必须关掉"; exit 1; } || echo "OK: initramfs 已关闭"
           echo "  TARGET_PROFILE=$(grep '^CONFIG_TARGET_PROFILE=' .config | head -1)"
           echo "=== 校验 PON 栈 ==="
           for p in kmod-zx279131-xpon airoha-ponctl airoha-pond luci-app-pon; do
@@ -312,9 +377,19 @@ jobs:
             && echo "  WARN: DEBUG_INFO_REDUCED=y (BTF 会被 defconfig 翻转,检查)" || echo "  OK: DEBUG_INFO_REDUCED 未开"
           grep -q '^CONFIG_PACKAGE_libbpf=y$' .config \
             && echo "  OK: libbpf (HONK 用户态依赖)" || echo "  WARN: libbpf 未选中"
-          echo "  (HONK 本体不编入，用户后续自行安装)"
-          echo "=== 校验 OAF 依赖 + librt 保险 ==="
-          for p in dnsmasq-full kmod-nfnetlink kmod-nfnetlink-conntrack d847-librt-shim; do
+          echo "  (HONK 本体不编入，BTF 依赖已备齐，用户后续 apk add)"
+          echo "=== 校验 OAF 三件套(官方最新, 全套编进固件) + 依赖 + librt 保险 ==="
+          [ -d package/OpenAppFilter/oaf ] && [ -d package/OpenAppFilter/open-app-filter ] \
+            && [ -d package/OpenAppFilter/luci-app-oaf ] \
+            && echo "  OK: OAF 官方源码树已注入" || echo "  FATAL: OAF 源码树缺失"
+          for p in luci-app-oaf appfilter kmod-oaf dnsmasq-full kmod-nfnetlink kmod-nfnetlink-conntrack d847-librt-shim; do
+            grep -q "CONFIG_PACKAGE_$p=y" .config && echo "  OK $p" || echo "  WARN $p 未选中"
+          done
+          echo "=== 校验 iStoreOS 全套(官方源最新, 全套编进固件) ==="
+          for d in luci-app-store taskd luci-lib-taskd luci-lib-xterm quickstart luci-app-quickstart luci-app-istorex; do
+            [ -f "package/istore/$d/Makefile" ] && echo "  OK: iStoreOS $d 源码就位" || echo "  FATAL: iStoreOS $d 缺 Makefile"
+          done
+          for p in luci-app-store taskd luci-lib-taskd luci-lib-xterm quickstart luci-app-quickstart luci-app-istorex; do
             grep -q "CONFIG_PACKAGE_$p=y" .config && echo "  OK $p" || echo "  WARN $p 未选中"
           done
           echo "=== 校验硬件加速 / 卸载 ==="
@@ -347,38 +422,45 @@ jobs:
           cd wrt
           make -j$(nproc) || make -j1 V=s
 
-      - name: 定位 initramfs.itb + 套壳
+      - name: 定位 kernel FIT + rootfs UBI
         run: |
           cd wrt
           echo "=== 产物 ==="
           ls -lh bin/targets/zx279131/generic/ | head -40
-          ITB=$(find bin/targets/zx279131/generic -name '*d847*initramfs*.itb' -o -name '*sk_d847*itb' | head -1)
-          [ -n "$ITB" ] || { echo "FATAL: 未找到 D847 initramfs.itb"; exit 1; }
-          echo "ITB=$ITB" >> "$GITHUB_ENV"
-          echo "  找到: $ITB ($(stat -c%s "$ITB")B)"
-          # ---- 32M 分区硬校验 ----
-          # D847 kernel1 分区=32MiB(0x3200000@32M, mtd6)。套壳后整包必须能塞进去。
-          # BTF 调试信息会撑大内核，超了就 FATAL，不刷成砖。
-          ISZ=$(stat -c%s "$ITB")
-          echo "  itb 大小: $ISZ B ($((ISZ/1024/1024)) MiB)"
-          [ "$ISZ" -le 33554432 ] \
-            || { echo "FATAL: itb $ISZ B 超过 kernel1 分区 32MiB，需精简内核/包"; exit 1; }
-          echo "  OK: itb ≤ 32MiB，可套壳写入 kernel1"
-          # 编译产物本身就是标准 FIT(kernel@A53/fdt)，可直接作为内核+DTB来源；
-          # 但 rootfs 在 czghzh 产物里是编进 kernel 的 initramfs，无需单独 initramfs@131G。
-          # 这里生成"直接引导版"(czghzh FIT, U-Boot bootm 认 FIT 即可)，
-          # 以及提供 fit_shell 工具供本地套原厂壳。
-          # 校验 FIT magic (d00dfeed) 存在
-          if grep -q $'\xd0\x0d\xfe\xed' "$ITB"; then
+          # kernel FIT（kernel+dtb，无 rootfs）→ 写 kernel1(mtd2)
+          KITB=$(find bin/targets/zx279131/generic -name '*d847*uImage.itb' -o -name '*sk_d847*uImage.itb' | grep -v initramfs | head -1)
+          [ -n "$KITB" ] || KITB=$(find bin/targets/zx279131/generic -name '*d847*.itb' | grep -v initramfs | head -1)
+          [ -n "$KITB" ] || { echo "FATAL: 未找到 D847 kernel FIT (非 initramfs)"; exit 1; }
+          echo "KITB=$KITB" >> "$GITHUB_ENV"
+          echo "  找到 kernel FIT: $KITB ($(stat -c%s "$KITB")B)"
+          # rootfs UBI（squashfs rootfs + rootfs_data overlay）→ 写 rootfs(mtd6)
+          UBI=$(find bin/targets/zx279131/generic -name '*d847*factory-ubi.bin' -o -name '*sk_d847*factory-ubi.bin' | head -1)
+          [ -n "$UBI" ] || { echo "FATAL: 未找到 D847 factory-ubi.bin (UBI 持久版没产出?)"; exit 1; }
+          echo "UBI=$UBI" >> "$GITHUB_ENV"
+          echo "  找到 rootfs UBI: $UBI ($(stat -c%s "$UBI")B)"
+          # ---- kernel FIT 塞 kernel1(32MiB) 硬校验 ----
+          KSZ=$(stat -c%s "$KITB")
+          echo "  kernel FIT: $KSZ B ($((KSZ/1024/1024)) MiB)"
+          [ "$KSZ" -le 33554432 ] \
+            || { echo "FATAL: kernel FIT $KSZ B 超过 kernel1 分区 32MiB"; exit 1; }
+          echo "  OK: kernel FIT ≤ 32MiB"
+          # ---- rootfs UBI 塞 rootfs 分区(96MiB) 硬校验 ----
+          USZ=$(stat -c%s "$UBI")
+          echo "  rootfs UBI: $USZ B ($((USZ/1024/1024)) MiB)"
+          [ "$USZ" -le 100663296 ] \
+            || { echo "FATAL: rootfs UBI $USZ B 超过 rootfs 分区 96MiB"; exit 1; }
+          echo "  OK: rootfs UBI ≤ 96MiB"
+          # 校验 FIT magic (d00dfeed)
+          if grep -q $'\xd0\x0d\xfe\xed' "$KITB"; then
             echo "  OK: FIT magic d00dfeed 存在"
           else
-            echo "  WARN: 未在 itb 中直接匹配到 FIT magic (可能压缩, 不阻断)"
+            echo "  WARN: 未在 kernel FIT 中直接匹配到 FIT magic (可能压缩, 不阻断)"
           fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: D847-initramfs-${{ env.UPSTREAM_SHORT }}
+          name: D847-ubi-${{ env.UPSTREAM_SHORT }}
           path: |
             wrt/bin/targets/zx279131/generic/*d847*
             wrt/bin/targets/zx279131/generic/*sk_d847*
@@ -389,9 +471,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="d847-${{ env.UPSTREAM_SHORT }}${{ github.event.inputs.TAG }}"
+          TAG="d847-ubi-${{ env.UPSTREAM_SHORT }}${{ github.event.inputs.TAG }}"
           gh release create "$TAG" \
             wrt/bin/targets/zx279131/generic/*d847* \
-            --title "SK-D847 猫路由一体 (czghzh ${{ env.UPSTREAM_SHORT }})" \
-            --notes "SK-D847(ZX279131) 编译产物。基座 czghzh/openwrt commit ${{ env.UPSTREAM_COMMIT }}。BTF/eBPF 内核支持沿用源码自带(config-6.18 已开), HONK 未编入(用户后续自装)。PON+WiFi 猫路由一体。initramfs.itb 整包在内存运行, 无UBI, 已卡 ≤32MiB 分区红线。刷机前务必看 D847-刷机工程/docs 的回退方案; 未经实机验证不承诺 PON O5/WiFi 可用。" \
+            --title "SK-D847 UBI 持久版 (czghzh ${{ env.UPSTREAM_SHORT }})" \
+            --notes "SK-D847(ZX279131) 方案A UBI 持久版。基座 czghzh/immortalwrt-wen commit ${{ env.UPSTREAM_COMMIT }}。产物两个: kernel FIT(*uImage.itb)写 kernel1(mtd2), rootfs UBI(*factory-ubi.bin)写新分区 rootfs(mtd6, 0x5000000)。刷机后须在 U-Boot 改 bootargs: setenv bootargs console=ttyAMA0,115200n8 earlyprintk=pl011,0x10d0d000 swiotlb=128 ubi.mtd=6 root=ubi0:rootfs rw rootfstype=squashfs mem=\$(memsize); saveenv。密码/uci/灯设置写进 rootfs_data overlay, 重启不丢。wlan/PON 数据区未动, kernel0 原厂回退保留。刷机前看 D847-刷机工程/docs 回退方案。" \
             || echo "release 创建失败(artifact 已上传)"
