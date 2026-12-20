@@ -113,25 +113,35 @@
 		 *     devm_clk_get_enabled(); supply fixed clocks like ZWRT.
 		 *   - reg/interrupt stay verbatim from the SK-D847 vendor DTB.
 		 */
+		/*
+		 * 2026-12-20 fix: ZX279131's own clk driver (clk-zx279131.c,
+		 * topcrm index 0x24) already registers a clock named "nand_wclk".
+		 * Reusing that name here makes clk_register_fixed_rate() fail with
+		 * -EEXIST, so denali_dt's devm_clk_get_enabled(dev, "nand") keeps
+		 * returning -EPROBE_DEFER and /proc/mtd stays empty.
+		 * Only the global clock names are renamed (phandle references in
+		 * the nand node and the "nand"/"nand_x"/"ecc" consumer names are
+		 * unchanged), so the field-proven 25/100/100MHz rates are kept.
+		 */
 		nand_wclk: clock-nand-wclk {
 			compatible = "fixed-clock";
 			#clock-cells = <0>;
 			clock-frequency = <25000000>;
-			clock-output-names = "nand_wclk";
+			clock-output-names = "zx_nand_wclk_fixed";
 		};
 
 		nand_xclk: clock-nand-xclk {
 			compatible = "fixed-clock";
 			#clock-cells = <0>;
 			clock-frequency = <100000000>;
-			clock-output-names = "nand_xclk";
+			clock-output-names = "zx_nand_xclk_fixed";
 		};
 
 		nand_ecc_clk: clock-nand-ecc-clk {
 			compatible = "fixed-clock";
 			#clock-cells = <0>;
 			clock-frequency = <100000000>;
-			clock-output-names = "nand_ecc_clk";
+			clock-output-names = "zx_nand_ecc_clk_fixed";
 		};
 
 		nand: nand@01080000 {
