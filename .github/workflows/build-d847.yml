@@ -164,6 +164,8 @@ jobs:
           ls -l target/linux/zx279131/dts/zx279131-sk-d847.dts
           grep -q 'zxic,zx-denali-nand' target/linux/zx279131/dts/zx279131.dtsi \
             && echo "OK: ZWRT Denali NAND 节点已注入 DTSI" || { echo "FATAL: DTSI 未注入"; exit 1; }
+          grep -q 'zxic,boot-ctrl' target/linux/zx279131/dts/zx279131.dtsi \
+            && echo "OK: boot-ctrl syscon 节点已就位(ECC strap 自动匹配)" || { echo "FATAL: 缺 boot-ctrl syscon 节点 -> denali strap ECC 匹配失效 -> UBI 读 -74 ECC error"; exit 1; }
           grep -q 'zxic,zx-denali-nand' target/linux/zx279131/patches-6.18/013-mtd-nand-denali-zte-zx279131.patch \
             && echo "OK: ZWRT Denali 驱动补丁已注入" || { echo "FATAL: 补丁未注入"; exit 1; }
           ls -l target/linux/zx279131/patches-6.18/013-mtd-nand-denali-zte-zx279131.patch
