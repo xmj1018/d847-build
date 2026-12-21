@@ -337,6 +337,33 @@ jobs:
         run: |
           cd wrt
           make defconfig
+          # --- OAF kconfig 递归依赖修复 (强制回写被踢符号) ---
+          # 上游最新 feeds 的 kconfig 报 "PACKAGE_kmod-oaf is selected by PACKAGE_kmod-oaf"
+          # 递归依赖(非致命 error), 会把一批符号从 .config 剔除: kmod-oaf、
+          # kmod-nfnetlink-conntrack、luci-app-store、luci-app-quickstart、
+          # luci-app-istorex -> apk 装配 "kmod-oaf (no such package)" 失败。
+          # 官方 issue #306 确认该问题, 只给"用 immortalwrt 内置 oaf"的_answer,
+          # 但本基座 feeds 无内置 oaf, 不能照搬。这里在 defconfig 后按我们 config 的
+          # 意图强制回写这些符号 =y, 再 make oldconfig 固化(只补缺项不重算依赖)。
+          echo "=== OAF 递归依赖修复: 强制回写被踢符号 ==="
+          for s in CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_appfilter CONFIG_PACKAGE_luci-app-oaf \
+                   CONFIG_PACKAGE_kmod-nfnetlink-conntrack \
+                   CONFIG_PACKAGE_luci-app-store CONFIG_PACKAGE_luci-app-quickstart \
+                   CONFIG_PACKAGE_luci-app-istorex; do
+            if grep -q "^$s=y$" .config; then
+              echo "  OK 已选中 $s"
+            else
+              echo "  回写 $s=y (defconfig 被递归依赖剔除)"
+              sed -i "s/^# $s is not set$/$s=y/" .config
+              grep -q "^$s=y$" .config || echo "$s=y" >> .config
+            fi
+          done
+          make oldconfig
+          echo "  修复后 .config 关键项:"
+          grep -E '^CONFIG_PACKAGE_(kmod-oaf|appfilter|luci-app-oaf|kmod-nfnetlink-conntrack|luci-app-store|luci-app-quickstart|luci-app-istorex)=' .config
+          # 早失败校验: 回写后若 kmod-oaf 仍不在 .config, 立即停, 不浪费 2 小时编译
+          grep -q '^CONFIG_PACKAGE_kmod-oaf=y$' .config \
+            || { echo "FATAL: kmod-oaf 回写失败, 终止"; exit 1; }
           echo "=== 校验目标机型 ==="
           # 真正决定默认 profile 的是旧式 TARGET_<board>_<subtarget>_DEVICE_* 符号；
           # 新式 TARGET_DEVICE_* 只管 DEVICE_PACKAGES。两个都要在，确保选中 D847 profile。
