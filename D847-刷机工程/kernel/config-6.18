@@ -292,3 +292,9 @@ CONFIG_MTD_NAND_DENALI_DT=y
 # header-only even when the driver probes OK.
 CONFIG_MTD_OF_PARTS=y
 CONFIG_MFD_SYSCON=y
+# 2026-12-21: D847 U-Boot 有硬编码 bootcmd(rdinit=/sbin/init), 每次启动强制恢复,
+# env 层 saveenv 无法覆盖(已实测)。用内核级 CMDLINE_FORCE 固化正确的 UBI squashfs
+# root bootargs, 让内核忽略 U-Boot 传来的 rdinit, 开机自动进系统。
+# 关键: root=/dev/ubiblock0_0 + ro + rootwait (rw 会导致 Can't open blockdev)。
+CONFIG_CMDLINE="console=ttyAMA0,115200n8 ubi.mtd=6 root=/dev/ubiblock0_0 ro rootfstype=squashfs rootwait"
+CONFIG_CMDLINE_FORCE=y
