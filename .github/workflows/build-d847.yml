@@ -407,6 +407,11 @@ jobs:
           grep -q '^CONFIG_PACKAGE_libbpf=y$' .config \
             && echo "  OK: libbpf (HONK 用户态依赖)" || echo "  WARN: libbpf 未选中"
           echo "  (HONK 本体不编入，BTF 依赖已备齐，用户后续 apk add)"
+          echo "=== 校验内核 bootargs 固化 (绕过 U-Boot 硬编码 rdinit) ==="
+          grep -q '^CONFIG_CMDLINE_FORCE=y$' target/linux/zx279131/generic/config-6.18 \
+            && grep -q 'root=/dev/ubiblock0_0' target/linux/zx279131/generic/config-6.18 \
+            && echo "  OK: 内核 CMDLINE_FORCE + UBI root bootargs 已固化" \
+            || { echo "FATAL: 缺内核 bootargs 固化, 开机仍会 rdinit panic"; exit 1; }
           echo "=== 校验 OAF 三件套(官方最新, 全套编进固件) + 依赖 + librt 保险 ==="
           [ -d package/OpenAppFilter/oaf ] && [ -d package/OpenAppFilter/open-app-filter ] \
             && [ -d package/OpenAppFilter/luci-app-oaf ] \
