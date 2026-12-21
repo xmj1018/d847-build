@@ -413,8 +413,13 @@ jobs:
           # make oldconfig 连带踢 -> luci-app-quickstart/luci-app-istorex 连锁断链。
           # 旧回写清单漏了 tar 且只在 oldconfig 前回写, 导致 iStoreOS 全套没进固件。
           # 现在: 回写整条依赖链, 且 oldconfig 后再兜底回写一次(防重算踢回)。
+          # 2026-12-22 实测二次根因: tar 官方默认 POSIX_ACL=y -> 依赖 +libacl,
+          # 递归依赖把 libacl/libattr 也踢出 .config -> tar 编译报
+          # "Package tar is missing dependencies for the following libraries: libacl.so.1"。
+          # 补回官方默认依赖 libacl/libattr(非打补丁, 恢复官方默认依赖链)。
           ISTORE_SYMS="CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_appfilter CONFIG_PACKAGE_luci-app-oaf \
                    CONFIG_PACKAGE_kmod-nfnetlink-conntrack \
+                   CONFIG_PACKAGE_libacl CONFIG_PACKAGE_libattr \
                    CONFIG_PACKAGE_tar CONFIG_PACKAGE_curl CONFIG_PACKAGE_libuci-lua \
                    CONFIG_PACKAGE_mount-utils CONFIG_PACKAGE_taskd CONFIG_PACKAGE_luci-lib-taskd \
                    CONFIG_PACKAGE_luci-lib-xterm CONFIG_PACKAGE_quickstart \
@@ -449,10 +454,10 @@ jobs:
             fi
           done
           echo "  修复后 .config 关键项:"
-          grep -E '^CONFIG_PACKAGE_(kmod-oaf|appfilter|luci-app-oaf|kmod-nfnetlink-conntrack|tar|luci-app-store|luci-app-quickstart|luci-app-istorex|quickstart|taskd|luci-lib-taskd|luci-lib-xterm|honk|luci-app-honk|kmod-nft-queue|kmod-sched-bpf|kmod-sched-core|kmod-veth|luci-app-diskman|luci-app-partexp)=' .config
+          grep -E '^CONFIG_PACKAGE_(kmod-oaf|appfilter|luci-app-oaf|kmod-nfnetlink-conntrack|libacl|libattr|tar|luci-app-store|luci-app-quickstart|luci-app-istorex|quickstart|taskd|luci-lib-taskd|luci-lib-xterm|honk|luci-app-honk|kmod-nft-queue|kmod-sched-bpf|kmod-sched-core|kmod-veth|luci-app-diskman|luci-app-partexp)=' .config
           # 早失败校验: 全套关键符号缺任一立即停, 不浪费 2 小时编译
-          for s in CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_tar CONFIG_PACKAGE_luci-app-store \
-                   CONFIG_PACKAGE_luci-app-quickstart CONFIG_PACKAGE_luci-app-istorex \
+          for s in CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_tar CONFIG_PACKAGE_libacl CONFIG_PACKAGE_libattr \
+                   CONFIG_PACKAGE_luci-app-store CONFIG_PACKAGE_luci-app-quickstart CONFIG_PACKAGE_luci-app-istorex \
                    CONFIG_PACKAGE_quickstart CONFIG_PACKAGE_taskd; do
             grep -q "^$s=y$" .config || { echo "FATAL: $s 回写失败, 终止"; exit 1; }
           done
