@@ -355,6 +355,40 @@ jobs:
           MK
           echo "OK: librt-shim 注入完成"
 
+      - name: Inject HONK 透明代理全套 + 分区扩容 (官方源最新, 编译进固件)
+        run: |
+          cd wrt
+          # ===== HONK: 官方 kenzok8/openwrt-honk (作者本人源头, core 来自 daeuniverse/honk) =====
+          # 2026-12-21: 后装 apk 因缺 kmod + apk world 幽灵包失败, 改为直接编进固件。
+          # 官方仓 main 最新, 只取 honk/ 和 luci-app-honk/ 两个包到 package/honk/。
+          # core 是官方 release 预编译 aarch64 二进制(带 SHA256 校验), 不需本地编 Rust;
+          # 依赖内核 BTF, 已在 config-6.18 固化 CONFIG_KERNEL_DEBUG_INFO_BTF=y。
+          git clone --depth=1 https://github.com/kenzok8/openwrt-honk.git /tmp/honk
+          mkdir -p package/honk
+          for p in honk luci-app-honk; do
+            cp -a /tmp/honk/$p package/honk/
+            echo "  注入 HONK 包 $p"
+          done
+          echo "=== HONK 注入结果 ==="
+          for p in honk luci-app-honk; do
+            [ -f "package/honk/$p/Makefile" ] \
+              && echo "  OK $p/Makefile" || { echo "  FATAL: HONK $p 缺 Makefile"; exit 1; }
+          done
+          grep -h 'PKG_VERSION' package/honk/honk/Makefile | head -1
+          grep -h 'PKG_VERSION' package/honk/luci-app-honk/Makefile | head -1
+          # HONK 用 po2lmo 生成中文 lmo, 清 CR 防线(虽然 Linux clone 一般无 CR)
+          find package/honk -type f \( -name '*.htm' -o -name '*.lua' -o -name '*.sh' \) -exec sed -i 's/\r$//' {} +
+          echo "OK: HONK 官方全套就位"
+
+          # ===== 分区扩容: 作者本人源头 sirpdboy/luci-app-partexp (不是 kenzok8 搬运仓) =====
+          # 浅 clone 作者官方仓, 只取 luci-app-partexp 一个包。
+          git clone --depth=1 https://github.com/sirpdboy/luci-app-partexp.git /tmp/partexp
+          cp -a /tmp/partexp/luci-app-partexp package/honk/
+          [ -f package/honk/luci-app-partexp/Makefile ] \
+            && echo "  OK: luci-app-partexp/Makefile 就位" || { echo "  FATAL: partexp 缺 Makefile"; exit 1; }
+          grep -h 'PKG_VERSION' package/honk/luci-app-partexp/Makefile | head -1
+          echo "OK: 分区扩容 luci-app-partexp 作者官方源就位"
+
       - name: Cache downloads
         uses: actions/cache@v4
         with:
@@ -387,7 +421,15 @@ jobs:
                    CONFIG_PACKAGE_luci-app-store CONFIG_PACKAGE_luci-app-quickstart \
                    CONFIG_PACKAGE_luci-app-istorex \
                    CONFIG_PACKAGE_luci-i18n-quickstart-zh-cn"
-          for s in $ISTORE_SYMS; do
+          # 2026-12-21 HONK 全套 + 磁盘管理 + 分区扩容: 同样防 defconfig 踢包
+          # (HONK 官方 Makefile DEPENDS 已列全依赖, 这里回写本体+4kmod+关键依赖防漏)
+          HONK_SYMS="CONFIG_PACKAGE_honk CONFIG_PACKAGE_luci-app-honk \
+                   CONFIG_PACKAGE_kmod-nft-queue CONFIG_PACKAGE_kmod-sched-bpf \
+                   CONFIG_PACKAGE_kmod-sched-core CONFIG_PACKAGE_kmod-veth \
+                   CONFIG_PACKAGE_sqlite3-cli CONFIG_PACKAGE_v2ray-geoip CONFIG_PACKAGE_v2ray-geosite \
+                   CONFIG_PACKAGE_coreutils-stat CONFIG_PACKAGE_usign CONFIG_PACKAGE_ucode-mod-socket \
+                   CONFIG_PACKAGE_luci-app-diskman CONFIG_PACKAGE_luci-app-partexp"
+          for s in $ISTORE_SYMS $HONK_SYMS; do
             if grep -q "^$s=y$" .config; then
               echo "  OK 已选中 $s"
             else
@@ -398,8 +440,8 @@ jobs:
           done
           make oldconfig
           # oldconfig 会按依赖重算, 再把漏掉的踢回去 -> 这里兜底回写一次, 定稿为 =y
-          echo "=== oldconfig 后兜底回写 iStoreOS 全套 ==="
-          for s in $ISTORE_SYMS; do
+          echo "=== oldconfig 后兜底回写 iStoreOS + HONK 全套 ==="
+          for s in $ISTORE_SYMS $HONK_SYMS; do
             if ! grep -q "^$s=y$" .config; then
               echo "  兜底回写 $s=y"
               sed -i "s/^# $s is not set$/$s=y/" .config
@@ -407,7 +449,7 @@ jobs:
             fi
           done
           echo "  修复后 .config 关键项:"
-          grep -E '^CONFIG_PACKAGE_(kmod-oaf|appfilter|luci-app-oaf|kmod-nfnetlink-conntrack|tar|luci-app-store|luci-app-quickstart|luci-app-istorex|quickstart|taskd|luci-lib-taskd|luci-lib-xterm)=' .config
+          grep -E '^CONFIG_PACKAGE_(kmod-oaf|appfilter|luci-app-oaf|kmod-nfnetlink-conntrack|tar|luci-app-store|luci-app-quickstart|luci-app-istorex|quickstart|taskd|luci-lib-taskd|luci-lib-xterm|honk|luci-app-honk|kmod-nft-queue|kmod-sched-bpf|kmod-sched-core|kmod-veth|luci-app-diskman|luci-app-partexp)=' .config
           # 早失败校验: 全套关键符号缺任一立即停, 不浪费 2 小时编译
           for s in CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_tar CONFIG_PACKAGE_luci-app-store \
                    CONFIG_PACKAGE_luci-app-quickstart CONFIG_PACKAGE_luci-app-istorex \
@@ -415,6 +457,15 @@ jobs:
             grep -q "^$s=y$" .config || { echo "FATAL: $s 回写失败, 终止"; exit 1; }
           done
           echo "OK: iStoreOS 全套 + kmod-oaf 回写全部落地"
+          # HONK 全套早失败校验: 本体 + 4 kmod(后装失败主因) + 磁盘管理/分区扩容缺任一立即停
+          echo "=== 早失败校验: HONK 全套 + 磁盘管理 + 分区扩容 ==="
+          for s in CONFIG_PACKAGE_honk CONFIG_PACKAGE_luci-app-honk \
+                   CONFIG_PACKAGE_kmod-nft-queue CONFIG_PACKAGE_kmod-sched-bpf \
+                   CONFIG_PACKAGE_kmod-sched-core CONFIG_PACKAGE_kmod-veth \
+                   CONFIG_PACKAGE_luci-app-diskman CONFIG_PACKAGE_luci-app-partexp; do
+            grep -q "^$s=y$" .config || { echo "FATAL: $s 回写失败(HONK/磁盘工具会缺), 终止"; exit 1; }
+          done
+          echo "OK: HONK 本体+4kmod + diskman + partexp 全部就位"
           echo "=== 校验目标机型 ==="
           # 真正决定默认 profile 的是旧式 TARGET_<board>_<subtarget>_DEVICE_* 符号；
           # 新式 TARGET_DEVICE_* 只管 DEVICE_PACKAGES。两个都要在，确保选中 D847 profile。
@@ -457,7 +508,7 @@ jobs:
             && echo "  WARN: DEBUG_INFO_REDUCED=y (BTF 会被 defconfig 翻转,检查)" || echo "  OK: DEBUG_INFO_REDUCED 未开"
           grep -q '^CONFIG_PACKAGE_libbpf=y$' .config \
             && echo "  OK: libbpf (HONK 用户态依赖)" || echo "  WARN: libbpf 未选中"
-          echo "  (HONK 本体不编入，BTF 依赖已备齐，用户后续 apk add)"
+          echo "  (HONK 本体已编进固件, 4 kmod + BTF 全部就位, 见下方 HONK 校验段)"
           echo "=== 校验内核 bootargs 固化 (绕过 U-Boot 硬编码 rdinit) ==="
           grep -q '^CONFIG_CMDLINE_FORCE=y$' target/linux/zx279131/generic/config-6.18 \
             && grep -q 'root=/dev/ubiblock0_0' target/linux/zx279131/generic/config-6.18 \
@@ -479,6 +530,17 @@ jobs:
             grep -q "CONFIG_PACKAGE_$p=y" .config && echo "  OK $p" || { echo "  FATAL: $p 未选中 -> iStoreOS 全套会不完整, 终止"; exit 1; }
           done
           echo "  OK: iStoreOS 全套 7 包 + tar 依赖全部就位"
+          echo "=== 校验 HONK 全套 + 磁盘管理 + 分区扩容(官方源, 全套编进固件) ==="
+          for d in honk luci-app-honk luci-app-partexp; do
+            [ -f "package/honk/$d/Makefile" ] && echo "  OK: HONK 组 $d 源码就位" \
+              || { echo "  FATAL: HONK 组 $d 缺 Makefile"; exit 1; }
+          done
+          for p in honk luci-app-honk kmod-nft-queue kmod-sched-bpf kmod-sched-core kmod-veth \
+                   luci-app-diskman luci-app-partexp; do
+            grep -q "CONFIG_PACKAGE_$p=y" .config && echo "  OK $p" \
+              || { echo "  FATAL: $p 未选中 -> HONK/磁盘工具会缺, 终止"; exit 1; }
+          done
+          echo "  OK: HONK 本体+4kmod + diskman + partexp 全部就位"
           echo "=== 校验硬件加速 / 卸载 ==="
           # PP 硬件流卸载随网卡驱动 CONFIG_ZX279131_ETH 默认编进内核(无独立符号), 这里查内核配置落地
           if grep -q '^CONFIG_KERNEL_CRYPTO_AES=y$' .config; then
@@ -564,6 +626,21 @@ jobs:
           echo "  OK: iStoreOS 全套已确认编进成品固件(含 quickstart 中文语言包)"
           # 侧边栏 QuickStart/NetworkGuide 中文依赖 luci-i18n-quickstart-zh-cn 生成的 .lmo,
           # manifest 已确认该包在列; 编译系统会自动从 po 生成 quickstart.zh-cn.lmo。
+          # ===== HONK 全套 + 磁盘管理 + 分区扩容 manifest 硬校验 =====
+          # 用户后装 HONK 因缺 4 个 kmod 失败; 这次编进固件必须实测清单里真有, 缺任一不发 release。
+          echo "=== 成品固件 manifest 核对: HONK 全套 + 磁盘工具 ==="
+          HONK_FW_PKGS="honk luci-app-honk kmod-nft-queue kmod-sched-bpf kmod-sched-core kmod-veth luci-app-diskman luci-app-partexp"
+          MISS_H=""
+          for p in $HONK_FW_PKGS; do
+            if grep -q "^$p -" "$MANIFEST" || grep -q "^$p[[:space:]]" "$MANIFEST"; then
+              echo "  OK 固件含 $p"
+            else
+              echo "  FATAL 固件缺 $p -> HONK/磁盘工具会缺, 终止"
+              MISS_H="$MISS_H $p"
+            fi
+          done
+          [ -z "$MISS_H" ] || { echo "FATAL: 固件缺包:$MISS_H —— 终止, 不发 release"; exit 1; }
+          echo "  OK: HONK 本体+4kmod + diskman + partexp 已确认编进成品固件"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
