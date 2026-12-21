@@ -94,15 +94,19 @@
 		led_los: los {
 			label = "red:fault";
 			gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;
-			/* 2026-12-21 改为 PON 注册状态联动（三态，与第三方固件一致）:
-			 *   不用 PON / PON 未启动 -> PON 驱动不注册 trigger -> 红灯灭;
-			 *   打开 PON 注册中(O1/O2/O4) -> 快闪/慢闪;
-			 *   拨号成功(O5) -> 常亮。
-			 * 依据上游驱动 zx279131-xpon-leds.c: registration 状态机
+			/* 2026-12-21 定版: 红灯=LOS 故障灯, 只跟光信号联动, 不跟注册状态。
+			 * 依据上游驱动 zx279131-xpon-leds.c 的 los 状态机:
+			 *   los = line_running && !optical_signal ? SLOW_BLINK : OFF;
+			 * 即: 不用 PON(PON 未启动, 驱动不注册 trigger) -> 灭;
+			 *     用 PON 但没插光纤/无光 -> 慢闪(提示故障);
+			 *     有光 -> 灭。
+			 * 用户要的"灭/闪/常亮绿"三态由绿灯 pon(pon0-registration)承担:
 			 *   !line_running||!optical_signal -> OFF; O1/O2_3 -> FAST_BLINK;
-			 *   O4 -> SLOW_BLINK; O5 -> ON。
-			 * 旧的 timer 是无条件常闪, 撤掉 PON 仍闪 -> 已废弃。 */
-			linux,default-trigger = "pon0-registration";
+			 *   O4 -> SLOW_BLINK; O5(拨号成功) -> ON(绿灯常亮)。
+			 * 在线由绿灯 wan(pon0-online)承担。三者各司其职, 与驱动设计一致。
+			 * 历史坑: 旧 timer 无条件常闪(撤 PON 仍闪)已废弃; 上一版误用
+			 *   pon0-registration 导致红灯随注册成功常亮, 也已纠正。 */
+			linux,default-trigger = "pon0-los";
 		};
 
 		led_wan: wan {
