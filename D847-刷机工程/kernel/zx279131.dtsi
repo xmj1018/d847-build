@@ -80,6 +80,21 @@
 			#clock-cells = <1>;
 		};
 
+		/*
+		 * 2026-12-21 ECC 修复：补回 boot-ctrl syscon。
+		 * ZWRT 官方 next 分支 DTSI / 成功案例 / 原厂 DTB 三处都有此节点，
+		 * 之前我们漏了。denali 补丁的 denali_dt_read_zte_strap_ecc() 用
+		 * syscon_regmap_lookup_by_compatible("zxic,boot-ctrl") 找它，读
+		 * 0x10e10170 [21:20] 得到 U-Boot 编程的 ECC 强度(4/8-bit)。
+		 * 缺节点 -> strap 兜底失效 -> 内核按 OOB=64 默认挑 8-bit ->
+		 * 与 U-Boot 写 UBI 用的 ECC 不匹配 -> 每个 PEB 报 -74 ECC error。
+		 * 该 strap 是 U-Boot/Linux 共享的同一个硬件寄存器，从这里读必然一致。
+		 */
+		boot_ctrl: syscon@10e10170 {
+			compatible = "zxic,boot-ctrl", "syscon";
+			reg = <0x0 0x10e10170 0x0 0x4>;
+		};
+
 		lsp0crpm: clock-controller@10d00000 {
 			compatible = "zte,zx279131-lsp0crpm";
 			reg = <0x0 0x10d00000 0x0 0x1000>;
