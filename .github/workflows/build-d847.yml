@@ -142,6 +142,24 @@ jobs:
           SH
           chmod +x files/etc/uci-defaults/99-d847-wifi
           echo "  OK: 无线开机自启 uci-defaults 已注入"
+          # 8b) 2026-12-21 面板灯根源修复：WPS/USB1/USB2/无线 4 颗灯已在 DTS 的
+          #     gpio-leds 节点按实测 GPIO(21/52/49/72, ACTIVE_LOW 默认灭)接管。
+          #     旧版临时方案是往 overlay 写 /etc/init.d/d847-led-off 脚本拉高 GPIO，
+          #     新固件由 DTS 接管后该脚本多余且会冲突 -> 用 uci-defaults 清理残留。
+          cat > files/etc/uci-defaults/98-d847-cleanup-ledscript <<'SH'
+          #!/bin/sh
+          rm -f /etc/init.d/d847-led-off
+          rm -f /etc/rc.d/S97d847-led-off
+          exit 0
+          SH
+          chmod +x files/etc/uci-defaults/98-d847-cleanup-ledscript
+          echo "  OK: 旧 d847-led-off 临时脚本清理 uci-defaults 已注入"
+          # 8c) QuickStart / 侧边栏中文: 完全走官方, 不加任何兜底脚本。
+          #     配置里已选中 CONFIG_PACKAGE_luci-i18n-quickstart-zh-cn=y(ISTORE_SYMS 回写链也含它),
+          #     官方 luci.mk 会从 po/zh-cn/quickstart.po 自动生成 quickstart.zh-cn.lmo 并装进固件:
+          #       - quickstart_vue_lang -> zh-cn (首页源码中文, vue_lang 走官方 zh-cn 分支)
+          #       - QuickStart -> 首页 / NetworkGuide -> 网络向导 (侧边栏菜单 title 的 _() 翻译)
+          #     与其他光猫一样"写进配置、编译即中文", 不改官方文件、不塞开机 sed 脚本。
           # 9) 网络：D847 用【自己的】compatible(skyworth,sk-d847)，不再伪装 f7610u。
           #    因此在 02_network 里给 D847 加独立 case：lan1~4 桥 br-lan + pon0 做 WAN，
           #    不预置任何 WAN 拨号/VLAN/IP(用户进系统后自己设)。
@@ -166,6 +184,14 @@ jobs:
             && echo "OK: ZWRT Denali NAND 节点已注入 DTSI" || { echo "FATAL: DTSI 未注入"; exit 1; }
           grep -q 'zxic,boot-ctrl' target/linux/zx279131/dts/zx279131.dtsi \
             && echo "OK: boot-ctrl syscon 节点已就位(ECC strap 自动匹配)" || { echo "FATAL: 缺 boot-ctrl syscon 节点 -> denali strap ECC 匹配失效 -> UBI 读 -74 ECC error"; exit 1; }
+          # 2026-12-21 面板灯根源修复校验：4 颗灯必须都在 DTS，否则刷出来又常亮
+          DTS_D847=target/linux/zx279131/dts/zx279131-sk-d847.dts
+          for pair in "green:wps 21" "green:usb1 52" "green:usb2 49" "green:wlan 72"; do
+            lbl=$(echo $pair | awk '{print $1}'); pin=$(echo $pair | awk '{print $2}')
+            grep -q "label = \"$lbl\"" "$DTS_D847" && grep -q "&gpio0 $pin GPIO_ACTIVE_LOW" "$DTS_D847" \
+              && echo "OK: LED $lbl = gpio0 $pin (ACTIVE_LOW 默认灭)" \
+              || { echo "FATAL: DTS 缺 $lbl(gpio0 $pin) 定义 -> 面板灯会常亮"; exit 1; }
+          done
           grep -q 'zxic,zx-denali-nand' target/linux/zx279131/patches-6.18/013-mtd-nand-denali-zte-zx279131.patch \
             && echo "OK: ZWRT Denali 驱动补丁已注入" || { echo "FATAL: 补丁未注入"; exit 1; }
           ls -l target/linux/zx279131/patches-6.18/013-mtd-nand-denali-zte-zx279131.patch
@@ -277,7 +303,10 @@ jobs:
           echo "=== iStoreOS 版本 ==="
           grep -h 'PKG_VERSION' package/istore/luci-app-store/Makefile | head -1
           grep -h 'PKG_VERSION' package/istore/quickstart/Makefile | head -1
-          echo "OK: iStoreOS 官方全套就位 (官方源最新)"
+          # CRLF 防线: .htm 模板带 \r 会让 ucode 模板解析报 "unmatched string"
+          # -> 登录后 QuickStart/iStoreX 首页 Runtime error 白屏。Linux clone 通常无 CR, 但保险起见统一清理。
+          find package/istore -type f \( -name '*.htm' -o -name '*.lua' -o -name '*.sh' \) -exec sed -i 's/\r$//' {} +
+          echo "OK: iStoreOS 官方全套就位 (官方源最新, 已规范化 CRLF)"
           # MaoFan 主题保持默认: 用户实测 iStoreOS 首页不覆盖猫饭
           # (99-d847-theme 后执行, 稳住 luci.main.mediaurlbase)。
 
@@ -346,10 +375,19 @@ jobs:
           # 但本基座 feeds 无内置 oaf, 不能照搬。这里在 defconfig 后按我们 config 的
           # 意图强制回写这些符号 =y, 再 make oldconfig 固化(只补缺项不重算依赖)。
           echo "=== OAF 递归依赖修复: 强制回写被踢符号 ==="
-          for s in CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_appfilter CONFIG_PACKAGE_luci-app-oaf \
+          # 2026-12-21 实测根因: defconfig 把 tar 踢掉 -> luci-app-store(依赖+tar)被
+          # make oldconfig 连带踢 -> luci-app-quickstart/luci-app-istorex 连锁断链。
+          # 旧回写清单漏了 tar 且只在 oldconfig 前回写, 导致 iStoreOS 全套没进固件。
+          # 现在: 回写整条依赖链, 且 oldconfig 后再兜底回写一次(防重算踢回)。
+          ISTORE_SYMS="CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_appfilter CONFIG_PACKAGE_luci-app-oaf \
                    CONFIG_PACKAGE_kmod-nfnetlink-conntrack \
+                   CONFIG_PACKAGE_tar CONFIG_PACKAGE_curl CONFIG_PACKAGE_libuci-lua \
+                   CONFIG_PACKAGE_mount-utils CONFIG_PACKAGE_taskd CONFIG_PACKAGE_luci-lib-taskd \
+                   CONFIG_PACKAGE_luci-lib-xterm CONFIG_PACKAGE_quickstart \
                    CONFIG_PACKAGE_luci-app-store CONFIG_PACKAGE_luci-app-quickstart \
-                   CONFIG_PACKAGE_luci-app-istorex; do
+                   CONFIG_PACKAGE_luci-app-istorex \
+                   CONFIG_PACKAGE_luci-i18n-quickstart-zh-cn"
+          for s in $ISTORE_SYMS; do
             if grep -q "^$s=y$" .config; then
               echo "  OK 已选中 $s"
             else
@@ -359,11 +397,24 @@ jobs:
             fi
           done
           make oldconfig
+          # oldconfig 会按依赖重算, 再把漏掉的踢回去 -> 这里兜底回写一次, 定稿为 =y
+          echo "=== oldconfig 后兜底回写 iStoreOS 全套 ==="
+          for s in $ISTORE_SYMS; do
+            if ! grep -q "^$s=y$" .config; then
+              echo "  兜底回写 $s=y"
+              sed -i "s/^# $s is not set$/$s=y/" .config
+              grep -q "^$s=y$" .config || echo "$s=y" >> .config
+            fi
+          done
           echo "  修复后 .config 关键项:"
-          grep -E '^CONFIG_PACKAGE_(kmod-oaf|appfilter|luci-app-oaf|kmod-nfnetlink-conntrack|luci-app-store|luci-app-quickstart|luci-app-istorex)=' .config
-          # 早失败校验: 回写后若 kmod-oaf 仍不在 .config, 立即停, 不浪费 2 小时编译
-          grep -q '^CONFIG_PACKAGE_kmod-oaf=y$' .config \
-            || { echo "FATAL: kmod-oaf 回写失败, 终止"; exit 1; }
+          grep -E '^CONFIG_PACKAGE_(kmod-oaf|appfilter|luci-app-oaf|kmod-nfnetlink-conntrack|tar|luci-app-store|luci-app-quickstart|luci-app-istorex|quickstart|taskd|luci-lib-taskd|luci-lib-xterm)=' .config
+          # 早失败校验: 全套关键符号缺任一立即停, 不浪费 2 小时编译
+          for s in CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_tar CONFIG_PACKAGE_luci-app-store \
+                   CONFIG_PACKAGE_luci-app-quickstart CONFIG_PACKAGE_luci-app-istorex \
+                   CONFIG_PACKAGE_quickstart CONFIG_PACKAGE_taskd; do
+            grep -q "^$s=y$" .config || { echo "FATAL: $s 回写失败, 终止"; exit 1; }
+          done
+          echo "OK: iStoreOS 全套 + kmod-oaf 回写全部落地"
           echo "=== 校验目标机型 ==="
           # 真正决定默认 profile 的是旧式 TARGET_<board>_<subtarget>_DEVICE_* 符号；
           # 新式 TARGET_DEVICE_* 只管 DEVICE_PACKAGES。两个都要在，确保选中 D847 profile。
@@ -421,11 +472,13 @@ jobs:
           done
           echo "=== 校验 iStoreOS 全套(官方源最新, 全套编进固件) ==="
           for d in luci-app-store taskd luci-lib-taskd luci-lib-xterm quickstart luci-app-quickstart luci-app-istorex; do
-            [ -f "package/istore/$d/Makefile" ] && echo "  OK: iStoreOS $d 源码就位" || echo "  FATAL: iStoreOS $d 缺 Makefile"
+            [ -f "package/istore/$d/Makefile" ] && echo "  OK: iStoreOS $d 源码就位" || { echo "  FATAL: iStoreOS $d 缺 Makefile"; exit 1; }
           done
-          for p in luci-app-store taskd luci-lib-taskd luci-lib-xterm quickstart luci-app-quickstart luci-app-istorex; do
-            grep -q "CONFIG_PACKAGE_$p=y" .config && echo "  OK $p" || echo "  WARN $p 未选中"
+          # 全套必须全选中, 缺任一 FATAL(2026-12-21 曾因 tar 被踢导致 store 链静默缺失)
+          for p in tar luci-app-store taskd luci-lib-taskd luci-lib-xterm quickstart luci-app-quickstart luci-app-istorex; do
+            grep -q "CONFIG_PACKAGE_$p=y" .config && echo "  OK $p" || { echo "  FATAL: $p 未选中 -> iStoreOS 全套会不完整, 终止"; exit 1; }
           done
+          echo "  OK: iStoreOS 全套 7 包 + tar 依赖全部就位"
           echo "=== 校验硬件加速 / 卸载 ==="
           # PP 硬件流卸载随网卡驱动 CONFIG_ZX279131_ETH 默认编进内核(无独立符号), 这里查内核配置落地
           if grep -q '^CONFIG_KERNEL_CRYPTO_AES=y$' .config; then
@@ -490,6 +543,27 @@ jobs:
           else
             echo "  WARN: 未在 kernel FIT 中直接匹配到 FIT magic (可能压缩, 不阻断)"
           fi
+          # ===== 编译后 manifest 硬校验: iStoreOS 全套必须真进固件 =====
+          # 只在 .config 里 grep 到 =y 不够(2026-12-21 曾因 tar 被踢导致 store 链静默缺失、
+          # .config 与最终 manifest 不一致)。这里直接读成品固件的包清单, 缺任一立即 FATAL,
+          # 不上传 artifact / 不发 release —— 杜绝"登录进去不显示 iStoreOS"的坏固件。
+          MANIFEST=$(find bin/targets/zx279131/generic -name '*d847*.manifest' -o -name '*sk_d847*.manifest' | head -1)
+          [ -n "$MANIFEST" ] || { echo "FATAL: 未找到固件 manifest, 无法核对 iStoreOS 全套"; exit 1; }
+          echo "=== 成品固件 manifest 核对: iStoreOS 全套 ==="
+          ISTORE_FW_PKGS="luci-app-store luci-app-quickstart luci-app-istorex quickstart taskd luci-lib-taskd luci-lib-xterm luci-i18n-quickstart-zh-cn tar"
+          MISS_FW=""
+          for p in $ISTORE_FW_PKGS; do
+            if grep -q "^$p -" "$MANIFEST" || grep -q "^$p[[:space:]]" "$MANIFEST"; then
+              echo "  OK 固件含 $p"
+            else
+              echo "  FATAL 固件缺 $p -> iStoreOS 全套不完整, 会导致登录后不显示"
+              MISS_FW="$MISS_FW $p"
+            fi
+          done
+          [ -z "$MISS_FW" ] || { echo "FATAL: 固件缺包:$MISS_FW —— 终止, 不发 release"; exit 1; }
+          echo "  OK: iStoreOS 全套已确认编进成品固件(含 quickstart 中文语言包)"
+          # 侧边栏 QuickStart/NetworkGuide 中文依赖 luci-i18n-quickstart-zh-cn 生成的 .lmo,
+          # manifest 已确认该包在列; 编译系统会自动从 po 生成 quickstart.zh-cn.lmo。
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -509,5 +583,5 @@ jobs:
           gh release create "$TAG" \
             wrt/bin/targets/zx279131/generic/*d847* \
             --title "SK-D847 UBI 持久版 (czghzh ${{ env.UPSTREAM_SHORT }})" \
-            --notes "SK-D847(ZX279131) 方案A UBI 持久版。基座 czghzh/immortalwrt-wen commit ${{ env.UPSTREAM_COMMIT }}。产物两个: kernel FIT(*uImage.itb)写 kernel1(mtd2), rootfs UBI(*factory-ubi.bin)写新分区 rootfs(mtd6, 0x5000000)。刷机后须在 U-Boot 改 bootargs: setenv bootargs console=ttyAMA0,115200n8 earlyprintk=pl011,0x10d0d000 swiotlb=128 ubi.mtd=6 root=ubi0:rootfs rw rootfstype=squashfs mem=\$(memsize); saveenv。密码/uci/灯设置写进 rootfs_data overlay, 重启不丢。wlan/PON 数据区未动, kernel0 原厂回退保留。刷机前看 D847-刷机工程/docs 回退方案。" \
+            --notes "SK-D847(ZX279131) 方案A UBI 持久版。基座 czghzh/immortalwrt-wen commit ${{ env.UPSTREAM_COMMIT }}。产物两个: kernel FIT(*uImage.itb)写 kernel1(mtd2), rootfs UBI(*factory-ubi.bin)写新分区 rootfs(mtd6, 0x5000000)。【重要】刷机后不要在 U-Boot 手动改 bootargs——内核已用 CONFIG_CMDLINE_FORCE 固化正确参数: ubi.mtd=6 root=/dev/ubiblock0_0 ro rootfstype=squashfs rootwait(U-Boot 的 rdinit 会被内核无视)。旧说明里的 root=ubi0:rootfs rw 写法已废弃(会 Can't lookup blockdev / -30 error)。密码/uci/灯设置写进 rootfs_data overlay, 重启不丢。面板 WPS/USB1/USB2/无线灯已由 DTS gpio-leds 接管默认灭。wlan/PON 数据区未动, kernel0 原厂回退保留。刷机前看 D847-刷机工程/docs 回退方案。" \
             || echo "release 创建失败(artifact 已上传)"

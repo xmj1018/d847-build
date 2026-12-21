@@ -94,15 +94,59 @@
 		led_los: los {
 			label = "red:fault";
 			gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;
-			/* 2026-12-20 实测：BOSA 没插光纤仍报 rx_los=0，pon0-los 不触发 -> 红灯不亮。
-			 * 用户现场确认切 timer 即闪，且要"常闪红灯"。改用 timer 固化（开机即闪，持久）。 */
-			linux,default-trigger = "timer";
+			/* 2026-12-21 改为 PON 注册状态联动（三态，与第三方固件一致）:
+			 *   不用 PON / PON 未启动 -> PON 驱动不注册 trigger -> 红灯灭;
+			 *   打开 PON 注册中(O1/O2/O4) -> 快闪/慢闪;
+			 *   拨号成功(O5) -> 常亮。
+			 * 依据上游驱动 zx279131-xpon-leds.c: registration 状态机
+			 *   !line_running||!optical_signal -> OFF; O1/O2_3 -> FAST_BLINK;
+			 *   O4 -> SLOW_BLINK; O5 -> ON。
+			 * 旧的 timer 是无条件常闪, 撤掉 PON 仍闪 -> 已废弃。 */
+			linux,default-trigger = "pon0-registration";
 		};
 
 		led_wan: wan {
 			label = "green:wan";
 			gpios = <&gpio0 23 GPIO_ACTIVE_LOW>;
 			linux,default-trigger = "pon0-online";
+		};
+
+		/* ===== 2026-12-21 实机逐个拉低定位（低电平点亮）=====
+		 * 这 4 颗灯硬件默认 out=0(低) 常亮，原厂靠私有驱动 usb_led.ko 控。
+		 * 第三方固件没有私有驱动 -> 交给标准 gpio-leds 接管，
+		 * ACTIVE_LOW + 无 trigger(default brightness=0) => 内核输出高 => 灭。
+		 * 对应关系用"只拉低一个脚、其余拉高"逐颗实测确认，唯一确定：
+		 *   WPS   = sysfs 533 = &gpio0 21
+		 *   USB2  = sysfs 561 = &gpio0 49
+		 *   USB1  = sysfs 564 = &gpio0 52
+		 *   无线  = sysfs 584 = &gpio0 72
+		 * 注：sysfs 全局号 = 512 + chip 内偏移。
+		 */
+		led_wps: wps {
+			label = "green:wps";
+			gpios = <&gpio0 21 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+			/* 默认灭；如需 WPS 按键指示，后续可改 trigger */
+		};
+
+		led_usb1: usb1 {
+			label = "green:usb1";
+			gpios = <&gpio0 52 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+			/* 默认灭；插入 U 盘时如需点亮，后续可改 usbport trigger */
+		};
+
+		led_usb2: usb2 {
+			label = "green:usb2";
+			gpios = <&gpio0 49 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+		};
+
+		led_wlan: wlan {
+			label = "green:wlan";
+			gpios = <&gpio0 72 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "none";
+			/* 默认灭；如需随 WiFi 活动闪烁，后续可改 phy0tpt trigger */
 		};
 	};
 
