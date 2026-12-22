@@ -429,7 +429,7 @@ jobs:
           ISTORE_SYMS="CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_appfilter CONFIG_PACKAGE_luci-app-oaf \
                    CONFIG_PACKAGE_kmod-nfnetlink-conntrack \
                    CONFIG_PACKAGE_libacl CONFIG_PACKAGE_libattr \
-                   CONFIG_PACKAGE_bzip2 CONFIG_PACKAGE_libzstd CONFIG_PACKAGE_xz CONFIG_PACKAGE_liblzma \
+                   CONFIG_PACKAGE_bzip2 CONFIG_PACKAGE_libzstd CONFIG_PACKAGE_xz CONFIG_PACKAGE_xz-utils CONFIG_PACKAGE_liblzma \
                    CONFIG_PACKAGE_tar CONFIG_PACKAGE_curl CONFIG_PACKAGE_libuci-lua \
                    CONFIG_PACKAGE_mount-utils CONFIG_PACKAGE_taskd CONFIG_PACKAGE_luci-lib-taskd \
                    CONFIG_PACKAGE_luci-lib-xterm CONFIG_PACKAGE_quickstart \
@@ -466,10 +466,10 @@ jobs:
             fi
           done
           echo "  修复后 .config 关键项:"
-          grep -E '^CONFIG_PACKAGE_(kmod-oaf|appfilter|luci-app-oaf|kmod-nfnetlink-conntrack|libacl|libattr|bzip2|libzstd|xz|liblzma|tar|luci-app-store|luci-app-quickstart|luci-app-istorex|quickstart|taskd|luci-lib-taskd|luci-lib-xterm|honk|luci-app-honk|kmod-nft-queue|kmod-sched-bpf|kmod-sched-core|kmod-veth|luci-app-diskman|luci-app-partexp)=' .config
+          grep -E '^CONFIG_PACKAGE_(kmod-oaf|appfilter|luci-app-oaf|kmod-nfnetlink-conntrack|libacl|libattr|bzip2|libzstd|xz|xz-utils|liblzma|tar|luci-app-store|luci-app-quickstart|luci-app-istorex|quickstart|taskd|luci-lib-taskd|luci-lib-xterm|honk|luci-app-honk|kmod-nft-queue|kmod-sched-bpf|kmod-sched-core|kmod-veth|luci-app-diskman|luci-app-partexp)=' .config
           # 早失败校验: 全套关键符号缺任一立即停, 不浪费 2 小时编译
           for s in CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_tar \
-                   CONFIG_PACKAGE_libacl CONFIG_PACKAGE_libattr CONFIG_PACKAGE_bzip2 CONFIG_PACKAGE_libzstd CONFIG_PACKAGE_xz CONFIG_PACKAGE_liblzma \
+                   CONFIG_PACKAGE_libacl CONFIG_PACKAGE_libattr CONFIG_PACKAGE_bzip2 CONFIG_PACKAGE_libzstd CONFIG_PACKAGE_xz CONFIG_PACKAGE_xz-utils CONFIG_PACKAGE_liblzma \
                    CONFIG_PACKAGE_luci-app-store CONFIG_PACKAGE_luci-app-quickstart CONFIG_PACKAGE_luci-app-istorex \
                    CONFIG_PACKAGE_quickstart CONFIG_PACKAGE_taskd; do
             grep -q "^$s=y$" .config || { echo "FATAL: $s 回写失败, 终止"; exit 1; }
