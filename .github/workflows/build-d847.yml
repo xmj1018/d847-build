@@ -413,16 +413,19 @@ jobs:
           # make oldconfig 连带踢 -> luci-app-quickstart/luci-app-istorex 连锁断链。
           # 旧回写清单漏了 tar 且只在 oldconfig 前回写, 导致 iStoreOS 全套没进固件。
           # 现在: 回写整条依赖链, 且 oldconfig 后再兜底回写一次(防重算踢回)。
-          # 2026-12-22 实测二次根因: tar 官方默认 5 项依赖(POSIX_ACL->libacl, XATTR->libattr,
-          # BZIP2->bzip2, ZSTD->libzstd, XZ->xz)全被递归依赖踢出 .config:
+          # 2026-12-22 实测根因链: tar 官方默认依赖(POSIX_ACL->libacl, XATTR->libattr,
+          # BZIP2->bzip2, ZSTD->libzstd, XZ->xz, xz 又依赖 liblzma), 逐轮暴露:
           #   第1轮缺 libacl -> 编译报 "missing dependencies ... libacl.so.1";
-          #   第2轮补了 libacl/libattr 后 -> apk install 报
-          #   "bzip2/libzstd/xz (no such package): required by tar-1.35-r2[...]"。
-          # 一次性补齐 tar 全部官方默认依赖(非打补丁, 恢复官方默认依赖链)。
+          #   第2轮补 libacl/libattr -> apk install 报 "bzip2/libzstd/xz (no such package)";
+          #   第3轮补 bzip2/libzstd/xz -> xz 报 "missing dependencies ... liblzma.so.5"。
+          # 真正病根: 上游 feeds 的 PACKAGE_kmod-oaf 递归依赖 + make oldconfig 遇到
+          # ZSTD_OPTIMIZE_O3 (NEW) 时 stdin EOF -> "Error in reading or end of file",
+          # Kconfig 依赖 select 链没跑完。改用 olddefconfig(自动取新选项默认值, 不 EOF),
+          # 并把 tar 整条依赖链全部显式回写(非打补丁, 恢复官方默认依赖链)。
           ISTORE_SYMS="CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_appfilter CONFIG_PACKAGE_luci-app-oaf \
                    CONFIG_PACKAGE_kmod-nfnetlink-conntrack \
                    CONFIG_PACKAGE_libacl CONFIG_PACKAGE_libattr \
-                   CONFIG_PACKAGE_bzip2 CONFIG_PACKAGE_libzstd CONFIG_PACKAGE_xz \
+                   CONFIG_PACKAGE_bzip2 CONFIG_PACKAGE_libzstd CONFIG_PACKAGE_xz CONFIG_PACKAGE_liblzma \
                    CONFIG_PACKAGE_tar CONFIG_PACKAGE_curl CONFIG_PACKAGE_libuci-lua \
                    CONFIG_PACKAGE_mount-utils CONFIG_PACKAGE_taskd CONFIG_PACKAGE_luci-lib-taskd \
                    CONFIG_PACKAGE_luci-lib-xterm CONFIG_PACKAGE_quickstart \
@@ -446,8 +449,10 @@ jobs:
               grep -q "^$s=y$" .config || echo "$s=y" >> .config
             fi
           done
-          make oldconfig
-          # oldconfig 会按依赖重算, 再把漏掉的踢回去 -> 这里兜底回写一次, 定稿为 =y
+          # oldconfig 遇到新增选项(如 ZSTD_OPTIMIZE_O3)时 stdin EOF 会中止,
+          # 导致依赖 select 链没跑完 -> 用 olddefconfig 自动取默认值, 完整跑完依赖解析。
+          make olddefconfig || (yes '' | make oldconfig)
+          # olddefconfig 会按依赖重算, 再把漏掉的踢回去 -> 这里兜底回写一次, 定稿为 =y
           echo "=== oldconfig 后兜底回写 iStoreOS + HONK 全套 ==="
           for s in $ISTORE_SYMS $HONK_SYMS; do
             if ! grep -q "^$s=y$" .config; then
@@ -457,10 +462,10 @@ jobs:
             fi
           done
           echo "  修复后 .config 关键项:"
-          grep -E '^CONFIG_PACKAGE_(kmod-oaf|appfilter|luci-app-oaf|kmod-nfnetlink-conntrack|libacl|libattr|bzip2|libzstd|xz|tar|luci-app-store|luci-app-quickstart|luci-app-istorex|quickstart|taskd|luci-lib-taskd|luci-lib-xterm|honk|luci-app-honk|kmod-nft-queue|kmod-sched-bpf|kmod-sched-core|kmod-veth|luci-app-diskman|luci-app-partexp)=' .config
+          grep -E '^CONFIG_PACKAGE_(kmod-oaf|appfilter|luci-app-oaf|kmod-nfnetlink-conntrack|libacl|libattr|bzip2|libzstd|xz|liblzma|tar|luci-app-store|luci-app-quickstart|luci-app-istorex|quickstart|taskd|luci-lib-taskd|luci-lib-xterm|honk|luci-app-honk|kmod-nft-queue|kmod-sched-bpf|kmod-sched-core|kmod-veth|luci-app-diskman|luci-app-partexp)=' .config
           # 早失败校验: 全套关键符号缺任一立即停, 不浪费 2 小时编译
           for s in CONFIG_PACKAGE_kmod-oaf CONFIG_PACKAGE_tar \
-                   CONFIG_PACKAGE_libacl CONFIG_PACKAGE_libattr CONFIG_PACKAGE_bzip2 CONFIG_PACKAGE_libzstd CONFIG_PACKAGE_xz \
+                   CONFIG_PACKAGE_libacl CONFIG_PACKAGE_libattr CONFIG_PACKAGE_bzip2 CONFIG_PACKAGE_libzstd CONFIG_PACKAGE_xz CONFIG_PACKAGE_liblzma \
                    CONFIG_PACKAGE_luci-app-store CONFIG_PACKAGE_luci-app-quickstart CONFIG_PACKAGE_luci-app-istorex \
                    CONFIG_PACKAGE_quickstart CONFIG_PACKAGE_taskd; do
             grep -q "^$s=y$" .config || { echo "FATAL: $s 回写失败, 终止"; exit 1; }
