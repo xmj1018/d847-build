@@ -625,7 +625,7 @@ jobs:
             print('=== 缺失的 apk 依赖包 (共 %d 个) ===' % len(missing))
             for k in sorted(missing):
                 print('  MISS %-28s required by: %s' % (k, ','.join(sorted(missing[k])[:5])))
-            PYEOF
+          PYEOF
             echo "=== DIAG ONLY 结束, 跳过编译 ==="
             exit 0
           fi
