@@ -446,6 +446,13 @@ jobs:
             rm -f tmp/.config-package.in
             make defconfig > /tmp/diag_b.log 2>&1
             diag_report "B-no-OAF" /tmp/diag_b.log
+            echo
+            echo "### 情形 C: 保留 OAF + 显式补装 tar 完整依赖链 feeds 包 + 纯 make defconfig ###"
+            if [ -d /tmp/OpenAppFilter.diagbak ]; then mv /tmp/OpenAppFilter.diagbak package/OpenAppFilter; fi
+            rm -f tmp/.config-package.in
+            ./scripts/feeds install -p packages libacl libattr bzip2 libzstd xz liblzma xz-utils
+            make defconfig > /tmp/diag_c.log 2>&1
+            diag_report "C-feeds-fixed" /tmp/diag_c.log
             echo "=== DIAG ONLY 结束, 跳过后续编译 ==="
             exit 0
           fi
